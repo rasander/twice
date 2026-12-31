@@ -244,6 +244,7 @@ version in Docker must leave the saved release unchanged.
 | R11 | Inspect logs | Follow application logs by service. Independently follow deployment commands and reopen their outcomes without leaking secrets or application output. |
 | R12 | Promote the running staging image | Confirm production receives the verified digest even after a tag moves. Preserve staging's saved release and both environments' YAML. |
 | R13 | Install or update Twice with one command | Default to stable releases. With `USE_PRERELEASE=1`, select the most recently published prerelease even before the first stable build. Verify the checksum and startup, preserve the current installation on failure and leave Docker, YAML and saved releases untouched. |
+| R14 | Publish Twice manually | Provide separate GitHub Actions for prereleases and stable releases. Require a matching version and passing checks. Merges and tag pushes must never publish builds. |
 
 ## Scope for the first release
 

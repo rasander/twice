@@ -117,7 +117,9 @@ and **MEM** in that order. Press `d` to toggle the selected row's summary.
 Press Enter on a deployment to see its running version, readiness, CPU,
 memory, last verified deployment and uptime. **Components** shows when
 Docker created each container and how long it has been running. Press
-`i` for full timestamps on narrow terminals.
+`i` for full timestamps and mount details, including volume subpaths.
+Jobs required to finish successfully count as ready once they exit with
+code zero.
 
 Choose **Restart → All services** to restart the deployment including helpers
 such as Redis. The menu also offers individual services and, when distinct,
@@ -217,7 +219,15 @@ under `dist/`. The separate
 [opt-in integration suite](docs/operations.md#verification) creates disposable
 Docker projects and an authenticated loopback registry.
 
-Pushing a tag like `v0.1.0-rc.1` triggers the [release workflow](.github/workflows/check.yml)
-to publish a GitHub prerelease after checks pass. Use a new tag such as
-`v0.1.0-rc.2` for the next test build. An unsuffixed tag such as `v0.1.0`
-publishes a stable release.
+## Publish Twice
+
+**Publishing is manual.** Merging to `main` or pushing a tag runs checks
+without publishing a release.
+
+In [GitHub Actions](https://github.com/rasander/twice/actions), choose
+**Create prerelease** for a test build such as `v0.1.0-rc.1`, or **Create release**
+for a stable build such as `v0.1.0`. Click **Run workflow**, choose the branch,
+enter an unused version and confirm. The workflow tests the selected commit,
+creates the tag and publishes the binaries, checksums and installer.
+
+See [publishing instructions](docs/operations.md#publishing-twice) for GitHub CLI commands.

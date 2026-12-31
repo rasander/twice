@@ -196,8 +196,9 @@ directory, as it includes local paths, project names and image references.
 - When Docker reports an empty project, the first deployment preview shows
   the release group and its dependencies, published ports and mounts. After
   confirmation Twice starts that group and its dependencies. Twice checks
-  each expected replica before saving the release. A dependency that exits
-  successfully satisfies `service_completed_successfully`. Subsequent
+  each expected replica before saving the release. A job that exits with
+  code zero satisfies `service_completed_successfully` and counts as ready
+  for promotion. Failed or unfinished jobs block promotion. Subsequent
   deployments target the release group only. Provision unrelated services
   separately if needed.
 - Publish a distinct tag for each build. Authenticate to the registry with
@@ -221,9 +222,11 @@ directory, as it includes local paths, project names and image references.
   before confirming. Docker health checks are used where available.
   Otherwise a running container satisfies the readiness check.
 - Twice blocks an update if its Compose files would detach or replace a
-  live volume or bind mount. Reconcile intentional storage changes with
-  Compose first. For implicit image volumes, Twice checks Docker's anonymous
-  volume label and the new image's volume declarations. It checks each
+  live volume or bind mount, including a change to `volume.subpath`.
+  Reconcile intentional storage changes with Compose first. For implicit
+  image volumes, Twice checks Docker's anonymous volume label and the new
+  image's volume declarations. If the new image drops a volume, Compose
+  can explicitly retain the same storage at the same target. Twice checks each
   replica's storage again after recreation, before saving the release.
   If verification fails, inspect the live mounts before retrying.
 - Twice passes an in-memory image override to Compose. It never writes the
@@ -288,19 +291,35 @@ locally. Verify them with `(cd dist && shasum -a 256 -c checksums.txt)`.
 Run `sh scripts/test-install.sh dist` to exercise the packaged installer
 against the local host build in a temporary directory.
 
-To publish a **public test build**, tag a commit containing the updated
-installer and [release workflow](../.github/workflows/check.yml). For example,
-these commands publish the first release candidate after checks pass.
+Publishing requires a manual run. Once the workflow files are on `main`,
+open [GitHub Actions](https://github.com/rasander/twice/actions), select one
+of the workflows below and click **Run workflow**. Choose the branch and
+enter an unused version including the leading `v`. The workflow creates the
+tag for you. Merges and tag pushes run checks only.
+
+| Workflow | Example version | Result |
+| --- | --- | --- |
+| [Create prerelease](../.github/workflows/prerelease.yml) | `v0.1.0-rc.1` | Public prerelease for test servers. The latest stable release stays unchanged. |
+| [Create release](../.github/workflows/release.yml) | `v0.1.0` | Public stable release marked as latest. |
+
+You can also start the workflow from a checkout using the GitHub CLI.
+For a test build, run
 
 ```sh
-git tag v0.1.0-rc.1
-git push origin v0.1.0-rc.1
+gh workflow run prerelease.yml --ref main -f version=v0.1.0-rc.1
 ```
 
-The workflow builds the tagged version, tests the installer and uploads
-the binaries, installer and checksums as a GitHub prerelease. The stable
-download URL stays unchanged. For the next build, push a new tag such as
-`v0.1.0-rc.2` and rerun the test-server command once the workflow finishes.
+Use a new version such as `v0.1.0-rc.2` for the next build. Once the run
+succeeds, rerun the [test-server installer](#test-server).
 
-An unsuffixed tag such as `v0.1.0` publishes a **stable release**.
-Local builds, local tags and ordinary branch pushes do not publish releases.
+When you want to publish a **stable release**, run
+
+```sh
+gh workflow run release.yml --ref main -f version=v0.1.0
+```
+
+Both workflows use the [same publishing steps](../.github/workflows/publish.yml).
+They validate the version, run the checks, build and test the installer,
+then tag the selected commit and publish the release assets. If an upload
+fails after tag creation, check GitHub for an existing tag or draft before
+retrying with a new version. Existing tags are never moved.

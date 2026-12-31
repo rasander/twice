@@ -15,7 +15,7 @@ verification and recovery procedures.
 | 3 · Release picker (R5, R10) | [Registry client](../internal/registry/registry.go) and [release view](../internal/ui/releases.go) | Pagination, sorting, credentials, moved tags, cancellation and errors |
 | 4 · Action menu (R6–R7, R11) | [Keyboard flow](../internal/ui/keys.go), [deployment log](../internal/ui/operation.go), [stats](../internal/ui/stats.go), console and restart | Live command output, history, scoped restarts and terminal checks |
 | 5 · Deploy and promote (R3–R10, R12) | [Preview](../internal/deployment/plan.go) and [execution](../internal/deployment/execute.go) | [Authenticated Docker exercise](../integration/deploy_test.go) and [TUI driver](../integration/ui_test.go) |
-| 6 · Packaging | `make dist` builds Linux and macOS binaries for amd64 and arm64, checksums and an [installer](../install.sh) with opt-in prerelease updates. | [Offline installer checks](../scripts/test-install.sh), [stable and prerelease publishing](operations.md#publishing-twice) and [compatibility](operations.md#verification) |
+| 6 · Packaging | `make dist` builds Linux and macOS binaries for amd64 and arm64, checksums and an [installer](../install.sh) with opt-in prerelease updates. | [Offline installer checks](../scripts/test-install.sh), [manual stable and prerelease publishing](operations.md#publishing-twice) and [compatibility](operations.md#verification) |
 
 ## Packages
 
@@ -172,8 +172,9 @@ refer to the same repository but different verified digests.
    `down`, prune, orphan removal or volume renewal for deployment.
 4. **Verify and record.** Reinspect every target replica. Require the planned
    image, intact storage and successful health checks where defined. Compare
-   mounts with the declared stack on first deployment and the previous
-   replica's actual mounts on updates. Commit only the target's
+   mounts, including volume subpaths, with the declared stack on first
+   deployment and the previous replica's actual mounts on updates.
+   Commit only the target's
    release record with the new verification time. Report a save failure as
    deployed but unsaved and refresh live status. Discard the temporary
    override. A direct `docker compose up` can use the YAML tag or implicit `latest`.
