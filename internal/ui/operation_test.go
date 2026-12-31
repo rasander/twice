@@ -71,7 +71,8 @@ func TestAllServicesRestartLog(t *testing.T) {
 	m := New(t.Context(), path)
 	m.reload()
 	m.Update(loaded{gen: m.gen, catalog: catalog, docker: docker})
-	m.Update(tea.WindowSizeMsg{Width: 160, Height: 50})
+	// Keep the full command on one line regardless of the host's temporary path.
+	m.Update(tea.WindowSizeMsg{Width: 160 + len(dir), Height: 50})
 	m.Update(inspected{gen: m.gen, status: m.engine.Read(t.Context(), d)})
 	text := func() string { return ansi.Strip(m.View().Content) }
 	press(m, "enter")
