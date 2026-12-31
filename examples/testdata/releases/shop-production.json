@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "deployment": "shop/production",
+  "project": "shop-production",
+  "repository": "index.docker.io/library/busybox",
+  "services": ["web", "worker"],
+  "tag": "1.37.0",
+  "digest": "sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028",
+  "verified_at": "2026-12-29T12:00:00Z"
+}

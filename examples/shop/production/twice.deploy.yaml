@@ -1,0 +1,4 @@
+project: shop-production
+compose: [../compose.yaml, compose.yaml]
+release_services: [web, worker]
+console: [sh]

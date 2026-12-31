@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/examples/.twice-state/
+.DS_Store
+.env
+*.local

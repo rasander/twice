@@ -1,0 +1,9 @@
+version: 1
+# Keep the demo's saved releases beside this catalog, outside version control.
+state_dir: ./.twice-state
+defaults:
+  wait_timeout: 90s
+
+deployments:
+  shop/production: shop/production/twice.deploy.yaml
+  shop/staging: shop/staging/twice.deploy.yaml
