@@ -1,0 +1,5 @@
+project: shop-staging
+compose: [../compose.yaml, compose.yaml]
+release_services: [web, worker]
+console: [sh]
+wait_timeout: 45s

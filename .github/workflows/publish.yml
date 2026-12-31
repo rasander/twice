@@ -1,0 +1,72 @@
+name: Publish Twice
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      prerelease:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the version matches the selected workflow
+        env:
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          number='(0|[1-9][0-9]*)'
+          pattern="^v$number\\.$number\\.$number"
+          example=v0.1.0
+          if [[ "$PRERELEASE" == true ]]; then
+            pattern+='-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*'
+            example=v0.1.0-rc.1
+          fi
+          if [[ ! "$VERSION" =~ $pattern$ ]]; then
+            echo "::error::Enter a version like $example for this workflow."
+            exit 1
+          fi
+
+  check:
+    needs: validate
+    uses: ./.github/workflows/check.yml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: make dist VERSION="$VERSION"
+      - run: sh scripts/test-install.sh dist "$VERSION"
+      - name: Tag the tested commit and publish the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=(--latest)
+          if [[ "$PRERELEASE" == true ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          # Ref creation fails if the version already exists. Never move an existing tag.
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA"
+          gh release create "$VERSION" "${flags[@]}" --verify-tag --generate-notes \
+            --title "Twice $VERSION" \
+            dist/install.sh dist/checksums.txt dist/twice-*

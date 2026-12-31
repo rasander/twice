@@ -1,0 +1,19 @@
+name: Create prerelease
+run-name: Create prerelease ${{ inputs.version }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Prerelease version, e.g. v0.1.0-rc.1
+        type: string
+        required: true
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ inputs.version }}
+      prerelease: true

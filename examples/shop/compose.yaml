@@ -1,0 +1,54 @@
+services:
+  web:
+    image: busybox
+    command:
+      - sh
+      - -ec
+      - |
+        version=$$(busybox | head -n 1 | cut -d ' ' -f 1,2)
+        echo "Serving $$SHOP_ENV with $$version"
+        cat > /www/index.html <<EOF
+        <!doctype html>
+        <title>Twice · Shop / $$SHOP_ENV</title>
+        <style>body{font:1.2rem system-ui;max-width:36rem;margin:10vh auto;padding:1rem}</style>
+        <h1>Shop / $$SHOP_ENV</h1>
+        <p>Web server: <strong>$$version</strong></p>
+        <a href="/reports/worker.txt">Worker version and last heartbeat</a>
+        EOF
+        exec httpd -f -p 3000 -h /www
+    depends_on: [redis]
+    volumes:
+      - uploads:/app/uploads
+      - reports:/www/reports:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+
+  worker:
+    image: busybox
+    command:
+      - sh
+      - -ec
+      - |
+        version=$$(busybox | head -n 1 | cut -d ' ' -f 1,2)
+        echo "Worker started with $$version"
+        while true; do
+          echo "$$version · $$(date -u)" > /app/reports/worker.txt
+          sleep 10
+        done
+    stop_grace_period: 1s
+    depends_on: [redis]
+    volumes:
+      - reports:/app/reports
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+
+volumes:
+  uploads:
+  reports:
+  redis-data:

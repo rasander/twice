@@ -1,0 +1,19 @@
+name: Create release
+run-name: Create release ${{ inputs.version }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version, e.g. v0.1.0
+        type: string
+        required: true
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ inputs.version }}
+      prerelease: false
