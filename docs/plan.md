@@ -171,7 +171,9 @@ refer to the same repository but different verified digests.
    command, stdin handling and dependencies in integration tests. Never use
    `down`, prune, orphan removal or volume renewal for deployment.
 4. **Verify and record.** Reinspect every target replica. Require the planned
-   image and successful health checks where defined. Commit only the target's
+   image, intact storage and successful health checks where defined. Compare
+   mounts with the declared stack on first deployment and the previous
+   replica's actual mounts on updates. Commit only the target's
    release record with the new verification time. Report a save failure as
    deployed but unsaved and refresh live status. Discard the temporary
    override. A direct `docker compose up` can use the YAML tag or implicit `latest`.

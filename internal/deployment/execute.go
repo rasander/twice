@@ -111,6 +111,9 @@ func (e Engine) perform(ctx context.Context, p Plan, store *state.Store, report 
 	if err := e.recheck(ctx, p); err != nil {
 		return "recheck", err
 	}
+	if err := p.checkImageVolumes(image); err != nil {
+		return "recheck", err
+	}
 	for _, svc := range p.Services {
 		if platform := p.Target.Model.Services[svc].Platform; platform != "" && !samePlatform(platform, image.Platform()) {
 			return "recheck", fmt.Errorf("pulled image does not match %s platform", svc)
@@ -239,6 +242,9 @@ func verify(p Plan, after []compose.Instance, imageID string) error {
 			count++
 			if slices.Contains(p.Services, svc) && (!i.Ready() || !matchesImage(i, imageID, p.Target.Model.Repository, p.Digest)) {
 				return fmt.Errorf("%s is unhealthy or running another image", i.Label())
+			}
+			if err := p.verifyStorage(i); err != nil {
+				return err
 			}
 		}
 		if count != want {

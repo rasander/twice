@@ -251,42 +251,25 @@ func (p *Plan) planUpdate() error {
 }
 
 func (p *Plan) checkMounts(svc string) error {
-	s := p.Target
-	desired := map[string]compose.Mount{}
-	for _, v := range s.Model.Services[svc].Volumes {
-		if v.Type != "volume" && v.Type != "bind" {
-			continue
-		}
-		v.Source = s.Model.Source(v)
-		desired[v.Target] = v
-		source := v.Source
+	expected := p.Target.Model.Storage(svc)
+	for _, mount := range expected {
+		source := mount.Source
 		if source == "" {
 			source = "anonymous"
 		}
-		p.Mounts = append(p.Mounts, svc+" · "+source+" → "+v.Target)
+		p.Mounts = append(p.Mounts, svc+" · "+source+" → "+mount.Target)
 	}
-	for _, i := range s.Instances {
+	for _, i := range p.Target.Instances {
 		if i.Service != svc {
 			continue
 		}
-		found := map[string]bool{}
-		for _, mount := range i.Mounts {
-			if mount.Type != "volume" && mount.Type != "bind" {
-				continue
-			}
-			v, ok := desired[mount.Target]
-			if !ok {
-				// Dockerfile VOLUME and Compose configs may introduce undeclared mounts.
-				p.Mounts = append(p.Mounts, svc+" · extra live mount "+mount.Target)
-				continue
-			}
-			if mount.Type != v.Type || (v.Source != "" && v.Source != mount.Source) || v.ReadOnly != mount.ReadOnly {
-				return fmt.Errorf("storage changed for %s at %s · reconcile with Compose first", svc, v.Target)
-			}
-			found[v.Target] = true
+		if err := checkStorage(i, expected); err != nil {
+			return err
 		}
-		if len(found) != len(desired) {
-			return fmt.Errorf("new or missing storage for %s · reconcile with Compose first", svc)
+		for _, mount := range i.Mounts {
+			if mount.FromImage {
+				p.Mounts = append(p.Mounts, svc+" · image volume → "+mount.Target)
+			}
 		}
 	}
 	return nil

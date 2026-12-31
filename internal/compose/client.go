@@ -68,7 +68,7 @@ func (c Client) Follow(ctx context.Context, d config.Deployment, service string,
 	}
 	cmd := c.command(ctx, Invocation{Dir: filepath.Dir(d.Compose[0]), Args: append([]string{"--host", c.Host}, a...)})
 	cancelGroup(cmd)
-	cmd.Stdout = w
+	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil && ctx.Err() == nil {
 		return errors.New("log stream ended · check Docker connection")
 	}

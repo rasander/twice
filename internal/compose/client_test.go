@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/rasander/twice/internal/config"
+	"github.com/rasander/twice/internal/deploylog"
 )
 
 func TestComposeScopeAndRedaction(t *testing.T) {
@@ -46,6 +49,22 @@ func TestRefuseRemoteDocker(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "ssh://remote")
 	_, err := Local(t.Context())
 	require.ErrorContains(t, err, "local")
+}
+
+func TestFollowIncludesBothStreamsOnlyInApplicationLogs(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'app output'\necho 'app error' >&2\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0700))
+	t.Setenv("PATH", dir)
+	d := project()
+	d.Compose = []string{filepath.Join(dir, "compose.yaml")}
+	client := Client{Host: "unix:///test", Log: new(deploylog.Log)}
+	var out strings.Builder
+	require.NoError(t, client.Follow(t.Context(), d, "web", &out))
+	assert.Contains(t, out.String(), "app output")
+	assert.Contains(t, out.String(), "app error")
+	events, _ := client.Log.Snapshot(0)
+	assert.Empty(t, events)
 }
 
 func TestConfigValidation(t *testing.T) {
@@ -89,6 +108,21 @@ func TestReplicaInspection(t *testing.T) {
 	projectName = "wrong"
 	_, err = c.Instances(t.Context(), d)
 	assert.ErrorContains(t, err, "identity")
+}
+
+func TestImageVolumeCannotHideAnOperatorMount(t *testing.T) {
+	name := strings.Repeat("a", 64)
+	labels := `{"com.docker.volume.anonymous":""}`
+	c := Client{Host: "unix:///test", Run: func(_ context.Context, call Invocation) ([]byte, error) {
+		assert.Equal(t, []string{"volume", "inspect", "--format", "{{json .Labels}}", name}, call.Args[2:])
+		return []byte(labels), nil
+	}}
+	assert.True(t, c.anonymousVolume(t.Context(), name))
+	assert.False(t, c.anonymousVolume(t.Context(), "uploads"))
+	labels = `{"com.docker.compose.volume":"uploads"}`
+	assert.False(t, c.anonymousVolume(t.Context(), name))
+	labels = `malformed`
+	assert.False(t, c.anonymousVolume(t.Context(), name))
 }
 
 // Helpers

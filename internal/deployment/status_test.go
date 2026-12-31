@@ -118,6 +118,7 @@ func TestStorageAndHelperIdentity(t *testing.T) {
 	require.NoError(t, p.planUpdate())
 	p.Target.Model.Volumes["uploads"] = compose.Volume{Name: "other"}
 	require.ErrorContains(t, p.planUpdate(), "storage changed")
+	p.Target.Model.Volumes["uploads"] = compose.Volume{Name: "uploads"}
 	now := slices.Clone(p.Target.Instances)
 	now[1].ImageID = "new"
 	assert.NoError(t, verify(p, now, "new"))

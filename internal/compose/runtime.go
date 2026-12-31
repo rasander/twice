@@ -27,8 +27,9 @@ type Instance struct {
 type inspected struct {
 	ID, Image, Created string
 	Config             struct {
-		Image  string
-		Labels map[string]string
+		Image   string
+		Labels  map[string]string
+		Volumes map[string]struct{}
 	}
 	State struct {
 		ExitCode  int
@@ -47,6 +48,7 @@ var containerID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
 type Image struct {
 	ID, Os, Architecture, Variant string
 	RepoDigests                   []string
+	Config                        struct{ Volumes map[string]struct{} }
 }
 
 type Stat struct{ ID, CPUPerc, MemUsage, MemPerc string }
@@ -107,11 +109,14 @@ func (c Client) Instances(ctx context.Context, d config.Deployment) ([]Instance,
 			i.Health = item.State.Health.Status
 		}
 		for _, v := range item.Mounts {
-			src := v.Source
+			mount := Mount{Type: v.Type, Source: v.Source, Target: v.Destination, ReadOnly: !v.RW}
 			if v.Type == "volume" {
-				src = v.Name
+				mount.Source = v.Name
+				_, declared := item.Config.Volumes[v.Destination]
+				mount.Anonymous = c.anonymousVolume(ctx, v.Name)
+				mount.FromImage = declared && mount.Anonymous
 			}
-			i.Mounts = append(i.Mounts, Mount{Type: v.Type, Source: src, Target: v.Destination, ReadOnly: !v.RW})
+			i.Mounts = append(i.Mounts, mount)
 		}
 		slices.SortFunc(i.Mounts, func(a, b Mount) int { return strings.Compare(a.Target, b.Target) })
 		out = append(out, i)
@@ -179,4 +184,21 @@ func (c Client) Stats(ctx context.Context, instances []Instance) ([]Stat, error)
 		return nil, err
 	}
 	return rows[Stat](b)
+}
+
+// Private
+
+// Compose reattaches an image volume by name on recreation. Require
+// Docker's anonymous-volume label before treating it as implicit storage.
+func (c Client) anonymousVolume(ctx context.Context, name string) bool {
+	if len(name) != 64 || !containerID.MatchString(name) {
+		return false
+	}
+	data, err := c.invoke(ctx, "", nil, "volume inspection", "volume", "inspect", "--format", "{{json .Labels}}", name)
+	var labels map[string]string
+	if err != nil || json.Unmarshal(data, &labels) != nil {
+		return false
+	}
+	_, anonymous := labels["com.docker.volume.anonymous"]
+	return anonymous
 }

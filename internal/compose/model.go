@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -22,6 +23,7 @@ type Volume struct {
 type Mount struct {
 	Type, Source, Target string
 	ReadOnly             bool `json:"read_only"`
+	Anonymous, FromImage bool `json:"-"`
 }
 
 type Dependency struct {
@@ -43,11 +45,12 @@ func (d Dependency) Ready(i Instance) bool {
 }
 
 type Service struct {
-	Image, Platform string
-	Scale           *int
-	Deploy          struct{ Replicas *int }
-	Volumes         []Mount
-	Ports           []struct {
+	Image, Platform  string
+	Scale            *int
+	Deploy           struct{ Replicas *int }
+	Volumes          []Mount
+	Configs, Secrets []Mount
+	Ports            []struct {
 		HostIP              string `json:"host_ip"`
 		Published, Protocol string
 		Target              int
@@ -69,6 +72,7 @@ type Model struct {
 	Name                              string
 	Services                          map[string]Service
 	Volumes                           map[string]Volume
+	Configs, Secrets                  map[string]struct{ File string }
 	Repository, Declared, Hash, Shape string `json:"-"`
 }
 
@@ -178,6 +182,35 @@ func (m Model) Source(v Mount) string {
 		return m.Volumes[v.Source].Name
 	}
 	return v.Source
+}
+
+// Compose implements file-backed configs and secrets as read-only binds.
+// Only retain their file paths, never the contents.
+func (m Model) Storage(service string) []Mount {
+	s := m.Services[service]
+	var mounts []Mount
+	for _, v := range s.Volumes {
+		if v.Type == "volume" || v.Type == "bind" {
+			v.Source = m.Source(v)
+			mounts = append(mounts, v)
+		}
+	}
+	addFile := func(file, target string) {
+		if file != "" {
+			mounts = append(mounts, Mount{Type: "bind", Source: file, Target: target, ReadOnly: true})
+		}
+	}
+	for _, config := range s.Configs {
+		addFile(m.Configs[config.Source].File, cmp.Or(config.Target, "/"+config.Source))
+	}
+	for _, secret := range s.Secrets {
+		target := cmp.Or(secret.Target, secret.Source)
+		if !path.IsAbs(target) {
+			target = path.Join("/run/secrets", target)
+		}
+		addFile(m.Secrets[secret.Source].File, target)
+	}
+	return mounts
 }
 
 func (m Model) Resources() []string {

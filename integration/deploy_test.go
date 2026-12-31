@@ -51,7 +51,7 @@ func TestDeployAndPromote(t *testing.T) {
 	before := e.Read(ctx, prod)
 	require.NoError(t, before.Fresh())
 	require.Len(t, before.Instances, 3)
-	f.compose(t, prod, "exec", "-T", "web", "sh", "-c", "echo uploads >/uploads/marker && echo reports >/reports/marker")
+	f.compose(t, prod, "exec", "-T", "web", "sh", "-c", "echo uploads >/uploads/marker && echo reports >/reports/marker && echo generated >/generated/marker")
 	digestOne := f.deploy(t, prod, "v1.9.0")
 	first, err := e.Preview(ctx, deployment.Request{Action: deployment.Deploy, Deployment: stage, Tag: "v1.10.0"})
 	require.NoError(t, err)
@@ -67,6 +67,18 @@ func TestDeployAndPromote(t *testing.T) {
 	require.Equal(t, digestTwo, staging.Digest)
 	require.Equal(t, digestOne, e.Read(ctx, prod).Digest)
 	original := readFile(t, f.path("compose.yaml"))
+
+	// Removing a live bind or volume must fail at preview, before pulling.
+	for _, removed := range []string{"uploads:/uploads, ", "./fixture.txt:/fixture.txt:ro, "} {
+		f.write(t, "compose.yaml", strings.Replace(string(original), removed, "", 1))
+		changed, err := config.Load(e.Path)
+		require.NoError(t, err)
+		target, ok := changed.Find(prod.ID)
+		require.True(t, ok)
+		_, err = e.Preview(ctx, deployment.Request{Action: deployment.Redeploy, Deployment: target})
+		require.ErrorContains(t, err, "storage changed")
+	}
+	f.write(t, "compose.yaml", string(original))
 
 	// Move the public name after preview, then promote using staging's original digest.
 	stale, err := e.Preview(ctx, deployment.Request{Action: deployment.Deploy, Deployment: prod, Tag: "v1.10.0"})
@@ -88,6 +100,7 @@ func TestDeployAndPromote(t *testing.T) {
 	assert.Equal(t, original, readFile(t, f.path("compose.yaml")))
 	assert.Equal(t, "uploads\nreports", f.compose(t, prod, "exec", "-T", "web", "cat", "/uploads/marker", "/reports/marker"))
 	assert.Equal(t, "reports", f.compose(t, prod, "exec", "-T", "worker", "cat", "/reports/marker"))
+	assert.Equal(t, "generated", f.compose(t, prod, "exec", "-T", "web", "cat", "/generated/marker"))
 	assert.Equal(t, helperID(before), helperID(after))
 	stats, err := e.Docker.Stats(ctx, after.Instances)
 	require.NoError(t, err)
@@ -307,7 +320,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	for _, tag := range []string{"v1.9.0", "v1.10.0", "broken"} {
 		image := f.repo + ":" + tag
-		f.docker(t, "commit", "--change", "ENV BUILD="+tag, id, image)
+		f.docker(t, "commit", "--change", "ENV BUILD="+tag, "--change", "VOLUME /generated", id, image)
 		t.Cleanup(func() { f.docker(t, "image", "rm", image) })
 		f.docker(t, "push", image)
 	}
@@ -315,13 +328,16 @@ func newFixture(t *testing.T) *fixture {
 	for _, env := range []string{"production", "staging"} {
 		f.write(t, env+".yaml", "project: "+f.prefix+"-"+env+"\ncompose: [compose.yaml]\nrelease_services: [web, worker]\nwait_timeout: 15s\n")
 	}
+	f.write(t, "fixture.txt", "fixture\n")
 	f.write(t, "compose.yaml", fmt.Sprintf(`services:
   web:
     image: %s:v1.9.0
     command: ["sh", "-c", "echo web-started && exec sleep 86400"]
     depends_on: [helper]
     stop_grace_period: 1s
-    volumes: [uploads:/uploads, reports:/reports]
+    volumes: [uploads:/uploads, ./fixture.txt:/fixture.txt:ro, reports:/reports]
+    configs: [settings]
+    secrets: [test_secret]
   worker:
     image: %s:v1.9.0
     depends_on: [helper]
@@ -339,6 +355,12 @@ func newFixture(t *testing.T) *fixture {
 volumes:
   uploads:
   reports:
+configs:
+  settings:
+    file: ./fixture.txt
+secrets:
+  test_secret:
+    file: ./fixture.txt
 `, f.repo, f.repo))
 	return f
 }

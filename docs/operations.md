@@ -156,8 +156,8 @@ terminals the year or time columns may be hidden. Press `i` for full dates.
 
 Twice keeps the selected console target by container ID across refreshes.
 If the container disappears, select its replacement before opening a console.
-Press `a` for the full deployment menu. In the log viewer, Tab cycles
-through services and `f` pauses or resumes following.
+Press `a` for the full deployment menu. Application logs include both stdout
+and stderr. Tab cycles through services and `f` pauses or resumes following.
 
 **All services** includes configured services with existing containers in
 this Compose project. It excludes orphaned services and one-off jobs.
@@ -220,6 +220,12 @@ directory, as it includes local paths, project names and image references.
   The warning identifies affected services. Inspect the individual changes
   before confirming. Docker health checks are used where available.
   Otherwise a running container satisfies the readiness check.
+- Twice blocks an update if its Compose files would detach or replace a
+  live volume or bind mount. Reconcile intentional storage changes with
+  Compose first. For implicit image volumes, Twice checks Docker's anonymous
+  volume label and the new image's volume declarations. It checks each
+  replica's storage again after recreation, before saving the release.
+  If verification fails, inspect the live mounts before retrying.
 - Twice passes an in-memory image override to Compose. It never writes the
   operator's YAML. Normal Compose operations do not automatically read a
   Twice release file. Keep that in mind when running Compose outside Twice.
