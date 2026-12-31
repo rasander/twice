@@ -242,7 +242,7 @@ func (m *Model) details(s deployment.Status) string {
 		lines = append(lines, "", clean(i.Label()+"   "+i.Status+" "+i.Health), clean(i.Ref), clean(i.ImageID))
 		lines = append(lines, "Deployed (UTC) "+deployed+"   Uptime "+up)
 		for _, v := range i.Mounts {
-			lines = append(lines, clean("  "+v.Source+" → "+v.Target))
+			lines = append(lines, clean("  "+v.Label()))
 		}
 	}
 	if s.Saved != nil {
@@ -320,7 +320,7 @@ func short(id string) string {
 
 func dot(s string) string {
 	switch s {
-	case "healthy", "running":
+	case "healthy", "running", "completed":
 		return good.Render("● " + s)
 	case "loading", "absent", "stopped":
 		return muted.Render("○ " + s)

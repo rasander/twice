@@ -140,6 +140,24 @@ func TestBothDashboardsCountMissingServices(t *testing.T) {
 	assert.Contains(t, ansi.Strip(m.View().Content), "1/3")
 }
 
+func TestCompletedJobCountsAsReadyOnBothDashboards(t *testing.T) {
+	m := overviewModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+	s := m.status[m.selected]
+	s.Model.Services["web"] = compose.Service{Depends: map[string]compose.Dependency{
+		"migrate": {Condition: "service_completed_successfully"},
+	}}
+	s.Model.Services["migrate"] = compose.Service{}
+	s.Instances = append(s.Instances, compose.Instance{ID: "job1", Index: 1, Service: "migrate", Status: "exited"})
+	m.status[m.selected] = s
+	assert.Contains(t, ansi.Strip(m.View().Content), "4/5")
+	press(m, "enter")
+	text := ansi.Strip(m.View().Content)
+	assert.Contains(t, text, "4/5")
+	assert.Regexp(t, `migrate #1.*completed`, text)
+	assert.Regexp(t, `worker #1.*exited`, text)
+}
+
 func TestOverviewFitsTheTerminal(t *testing.T) {
 	m := overviewModel(t)
 	press(m, "enter")

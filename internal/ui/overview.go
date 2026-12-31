@@ -90,7 +90,7 @@ func (m *Model) overviewNote(s deployment.Status) string {
 
 func (m *Model) summaryRows(w int, s deployment.Status, items []compose.Instance) []string {
 	cpu, mem := m.usageFor(items)
-	count := readiness(items)
+	count := readiness(s, items)
 	if w < 64 || m.height < 20 {
 		return []string{pair(bright.Render(clean(s.Running))+"  "+count+" ready", cpu+" CPU  "+mem, w)}
 	}
@@ -116,6 +116,8 @@ func (m *Model) componentRow(w int, s deployment.Status, i compose.Instance, now
 	status := i.Status
 	if status == "running" && i.Health != "" {
 		status = i.Health
+	} else if status == "exited" && s.ComponentReady(i) {
+		status = "completed"
 	}
 	label := i.Service
 	if i.ID != "" {
@@ -147,10 +149,10 @@ func (m *Model) currentComponent() (compose.Instance, bool) {
 
 // Helpers
 
-func readiness(items []compose.Instance) string {
+func readiness(s deployment.Status, items []compose.Instance) string {
 	ready := 0
 	for _, i := range items {
-		if i.Ready() {
+		if s.ComponentReady(i) {
 			ready++
 		}
 	}

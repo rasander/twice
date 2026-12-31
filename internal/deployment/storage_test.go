@@ -1,15 +1,55 @@
 package deployment
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/rasander/twice/internal/compose"
+	"github.com/rasander/twice/internal/config"
 )
+
+func TestVolumeSubpathsSurvivePreviewAndVerification(t *testing.T) {
+	d := config.Deployment{Project: "shop", Compose: []string{"compose.yaml"}, ReleaseServices: []string{"web"}}
+	c := compose.Client{Host: "unix:///test", Run: func(_ context.Context, call compose.Invocation) ([]byte, error) {
+		switch {
+		case slices.Contains(call.Args, "config"):
+			return []byte(`{"name":"shop","volumes":{"data":{"name":"shop_data"}},"services":{"web":{
+				"image":"busybox","volumes":[{"type":"volume","source":"data","target":"/files","volume":{"subpath":"tenant/a"}}]}}}`), nil
+		case slices.Contains(call.Args, "ps"):
+			return []byte(`[{"ID":"123456789abc"}]`), nil
+		default:
+			return []byte(`[{"ID":"123456789abc","Config":{"Labels":{"com.docker.compose.project":"shop",
+				"com.docker.compose.service":"web","com.docker.compose.container-number":"1"}},
+				"Mounts":[{"Type":"volume","Name":"shop_data","Destination":"/files","RW":true}],
+				"HostConfig":{"Mounts":[{"Type":"volume","Source":"shop_data","Target":"/files","VolumeOptions":{"Subpath":"tenant/b"}}]}
+			}]`), nil
+		}
+	}}
+	m, err := c.Config(t.Context(), d, nil)
+	require.NoError(t, err)
+	instances, err := c.Instances(t.Context(), d)
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	require.Len(t, instances[0].Mounts, 1)
+	assert.Equal(t, "tenant/b", instances[0].Mounts[0].Volume.Subpath)
+	p := Plan{Target: Status{Model: m, Instances: instances}, Services: d.ReleaseServices}
+	assert.ErrorContains(t, p.planUpdate(), "storage changed")
+	expected := m.Storage("web")
+	require.Len(t, expected, 1)
+	assert.Equal(t, "tenant/a", expected[0].Volume.Subpath)
+	assert.Contains(t, p.Mounts, "web · shop_data (subpath tenant/a) → /files")
+	assert.ErrorContains(t, p.verifyStorage(compose.Instance{Service: "web", Index: 1, Mounts: expected}), "storage changed")
+	p.Target.Instances, p.Target.Health = nil, "absent"
+	assert.ErrorContains(t, p.verifyStorage(instances[0]), "storage changed")
+	instances[0].Mounts = expected
+	assert.NoError(t, p.verifyStorage(instances[0]))
+}
 
 func TestDockerDesktopBindAliases(t *testing.T) {
 	if runtime.GOOS != "darwin" {
@@ -77,6 +117,22 @@ func TestImageVolumesMustBeRetained(t *testing.T) {
 	mount.Source = "other"
 	web.Mounts = []compose.Mount{mount}
 	assert.ErrorContains(t, p.verifyStorage(web), "storage changed")
+}
+
+func TestExplicitVolumeCanRetainImageStorage(t *testing.T) {
+	mount := compose.Mount{Type: "volume", Source: "generated", Target: "/data", FromImage: true, Anonymous: true}
+	p := storagePlan(mount)
+	p.Target.Model.Services["web"] = compose.Service{Volumes: []compose.Mount{{Type: "volume", Source: "existing", Target: "/data"}}}
+	p.Target.Model.Volumes["existing"] = compose.Volume{Name: mount.Source}
+	require.NoError(t, p.planUpdate())
+	require.NoError(t, p.checkImageVolumes(compose.Image{}))
+	web := p.Target.Instances[0]
+	web.Mounts = []compose.Mount{{Type: "volume", Source: "generated", Target: "/data"}}
+	assert.NoError(t, p.verifyStorage(web))
+	web.Mounts[0].Source = "replacement"
+	assert.ErrorContains(t, p.verifyStorage(web), "storage changed")
+	p.Target.Model.Volumes["existing"] = compose.Volume{Name: "replacement"}
+	assert.ErrorContains(t, p.planUpdate(), "storage changed")
 }
 
 func TestAnonymousDeclarationCannotReplaceANamedVolume(t *testing.T) {

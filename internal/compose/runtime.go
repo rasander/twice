@@ -31,6 +31,12 @@ type inspected struct {
 		Labels  map[string]string
 		Volumes map[string]struct{}
 	}
+	HostConfig struct {
+		Mounts []struct {
+			Type, Target  string
+			VolumeOptions VolumeOptions
+		}
+	}
 	State struct {
 		ExitCode  int
 		Status    string
@@ -108,10 +114,19 @@ func (c Client) Instances(ctx context.Context, d config.Deployment) ([]Instance,
 		if item.State.Health != nil {
 			i.Health = item.State.Health.Status
 		}
+		// Docker exposes the volume name in Mounts and its subpath in
+		// HostConfig.Mounts. The same volume can serve several destinations.
+		options := map[string]VolumeOptions{}
+		for _, spec := range item.HostConfig.Mounts {
+			if spec.Type == "volume" {
+				options[spec.Target] = spec.VolumeOptions
+			}
+		}
 		for _, v := range item.Mounts {
 			mount := Mount{Type: v.Type, Source: v.Source, Target: v.Destination, ReadOnly: !v.RW}
 			if v.Type == "volume" {
 				mount.Source = v.Name
+				mount.Volume = options[v.Destination]
 				_, declared := item.Config.Volumes[v.Destination]
 				mount.Anonymous = c.anonymousVolume(ctx, v.Name)
 				mount.FromImage = declared && mount.Anonymous

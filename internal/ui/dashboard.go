@@ -128,7 +128,7 @@ func (l dashboardLayout) row(s deployment.Status, cpu, mem string, now time.Time
 	case s.Drift:
 		health = warn.Render("◆ drift")
 	}
-	line := l.identity(app, env, clean(s.Running), readiness(components(s)), health)
+	line := l.identity(app, env, clean(s.Running), readiness(s, components(s)), health)
 	line += l.metrics(cpu, mem, lastDeploy(s), uptime(s.RunningSince(), now))
 	return theme.selected(line, active, l.width)
 }

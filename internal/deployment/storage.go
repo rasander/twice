@@ -18,8 +18,9 @@ func (p Plan) checkImageVolumes(image compose.Image) error {
 		if !slices.Contains(p.Services, i.Service) {
 			continue
 		}
+		declared := p.Target.Model.Storage(i.Service)
 		for _, mount := range i.Mounts {
-			if _, ok := image.Config.Volumes[mount.Target]; mount.FromImage && !ok {
+			if _, ok := image.Config.Volumes[mount.Target]; !ok && implicitVolume(mount, declared) {
 				return fmt.Errorf("new image drops storage for %s at %s · declare the volume in Compose first", i.Label(), mount.Target)
 			}
 		}
@@ -43,6 +44,14 @@ func (p Plan) verifyStorage(current compose.Instance) error {
 
 // Helpers
 
+// FromImage describes the old container. Compose can now explicitly
+// retain that volume even if the new image drops its VOLUME declaration.
+func implicitVolume(live compose.Mount, declared []compose.Mount) bool {
+	return live.FromImage && !slices.ContainsFunc(declared, func(want compose.Mount) bool {
+		return sameMount(want, live)
+	})
+}
+
 func checkStorage(i compose.Instance, expected []compose.Mount) error {
 	remaining := make(map[string]compose.Mount, len(expected))
 	for _, v := range expected {
@@ -58,7 +67,7 @@ func checkStorage(i compose.Instance, expected []compose.Mount) error {
 		if !ok && mount.FromImage {
 			continue
 		}
-		if !ok || want.Type != mount.Type || want.ReadOnly != mount.ReadOnly || !sameSource(want, mount) {
+		if !ok || !sameMount(want, mount) {
 			return fmt.Errorf("storage changed for %s at %s · reconcile with Compose first", i.Label(), mount.Target)
 		}
 		delete(remaining, mount.Target)
@@ -67,6 +76,11 @@ func checkStorage(i compose.Instance, expected []compose.Mount) error {
 		return fmt.Errorf("missing storage for %s at %s · reconcile with Compose first", i.Label(), target)
 	}
 	return nil
+}
+
+func sameMount(want, live compose.Mount) bool {
+	return want.Type == live.Type && want.Target == live.Target && want.ReadOnly == live.ReadOnly &&
+		want.Volume.Subpath == live.Volume.Subpath && sameSource(want, live)
 }
 
 func sameSource(want, live compose.Mount) bool {

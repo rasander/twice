@@ -182,11 +182,8 @@ func (p *Plan) planFirstDeploy() error {
 			}
 		}
 		for _, v := range svc.Volumes {
-			source := model.Source(v)
-			if source == "" {
-				source = v.Type
-			}
-			p.Mounts = append(p.Mounts, name+" · "+source+" → "+v.Target)
+			v.Source = model.Source(v)
+			p.Mounts = append(p.Mounts, name+" · "+v.Label())
 		}
 		for _, port := range svc.Ports {
 			host := port.HostIP
@@ -253,11 +250,7 @@ func (p *Plan) planUpdate() error {
 func (p *Plan) checkMounts(svc string) error {
 	expected := p.Target.Model.Storage(svc)
 	for _, mount := range expected {
-		source := mount.Source
-		if source == "" {
-			source = "anonymous"
-		}
-		p.Mounts = append(p.Mounts, svc+" · "+source+" → "+mount.Target)
+		p.Mounts = append(p.Mounts, svc+" · "+mount.Label())
 	}
 	for _, i := range p.Target.Instances {
 		if i.Service != svc {
@@ -267,7 +260,7 @@ func (p *Plan) checkMounts(svc string) error {
 			return err
 		}
 		for _, mount := range i.Mounts {
-			if mount.FromImage {
+			if implicitVolume(mount, expected) {
 				p.Mounts = append(p.Mounts, svc+" · image volume → "+mount.Target)
 			}
 		}

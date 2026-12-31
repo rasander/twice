@@ -20,10 +20,26 @@ type Volume struct {
 	Name string
 }
 
+type VolumeOptions struct {
+	Subpath string
+}
+
 type Mount struct {
 	Type, Source, Target string
+	Volume               VolumeOptions
 	ReadOnly             bool `json:"read_only"`
 	Anonymous, FromImage bool `json:"-"`
+}
+
+func (m Mount) Label() string {
+	source := cmp.Or(m.Source, m.Type)
+	if m.Type == "volume" {
+		source = cmp.Or(m.Source, "anonymous")
+		if m.Volume.Subpath != "" {
+			source += " (subpath " + m.Volume.Subpath + ")"
+		}
+	}
+	return source + " → " + m.Target
 }
 
 type Dependency struct {
@@ -201,7 +217,8 @@ func (m Model) Storage(service string) []Mount {
 		}
 	}
 	for _, config := range s.Configs {
-		addFile(m.Configs[config.Source].File, cmp.Or(config.Target, "/"+config.Source))
+		target := path.Join("/", cmp.Or(config.Target, config.Source))
+		addFile(m.Configs[config.Source].File, target)
 	}
 	for _, secret := range s.Secrets {
 		target := cmp.Or(secret.Target, secret.Source)

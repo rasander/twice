@@ -86,6 +86,25 @@ func TestConfigValidation(t *testing.T) {
 	assert.ErrorContains(t, err, "other Compose settings")
 }
 
+func TestConfigMountTargets(t *testing.T) {
+	raw := `{"name":"shop","configs":{"settings":{"file":"/host/config"}},"services":{
+		"web":{"image":"busybox","configs":[
+			{"source":"settings"},{"source":"settings","target":"app/config"},
+			{"source":"settings","target":"/etc/config"}
+		]}}}`
+	c := Client{Host: "unix:///test", Run: func(context.Context, Invocation) ([]byte, error) {
+		return []byte(raw), nil
+	}}
+	d := config.Deployment{Project: "shop", Compose: []string{"compose.yaml"}, ReleaseServices: []string{"web"}}
+	m, err := c.Config(t.Context(), d, nil)
+	require.NoError(t, err)
+	mounts := m.Storage("web")
+	require.Len(t, mounts, 3)
+	assert.Equal(t, "/settings", mounts[0].Target)
+	assert.Equal(t, "/app/config", mounts[1].Target)
+	assert.Equal(t, "/etc/config", mounts[2].Target)
+}
+
 func TestReplicaInspection(t *testing.T) {
 	d := project()
 	projectName := d.Project

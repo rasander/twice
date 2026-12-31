@@ -106,6 +106,42 @@ func TestDependencyConditionsAndReplicaCounts(t *testing.T) {
 	assert.NoError(t, check("service_healthy", 2, helper, second))
 }
 
+func TestPromotionRequiresSuccessfulJobsAndReadyHelpers(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	docker := compose.Client{Host: "unix:///test", Run: func(context.Context, compose.Invocation) ([]byte, error) {
+		return []byte(`[{"ID":"image","Os":"linux","Architecture":"amd64"}]`), nil
+	}}
+	model := compose.Model{Repository: "example.com/shop", Services: map[string]compose.Service{
+		"web": {Depends: map[string]compose.Dependency{
+			"migrate": {Condition: "service_completed_successfully"},
+			"cache":   {Condition: "service_healthy"},
+		}},
+		"cache": {}, "migrate": {},
+	}}
+	target := Status{Model: model, Platform: "linux/amd64", ReleaseServices: []string{"web"}}
+	web := compose.Instance{ID: "one", Service: "web", Ref: model.Repository + "@" + digest, ImageID: "image", Status: "running"}
+	job := compose.Instance{Service: "migrate", Status: "exited"}
+	cache := compose.Instance{Service: "cache", Status: "running", Health: "healthy"}
+	inspect := func(helpers ...compose.Instance) Status {
+		s := Status{ID: "shop/staging", Model: model, ReleaseServices: []string{"web"}, Instances: append([]compose.Instance{web}, helpers...)}
+		s.Saved = &state.Release{Target: s.Target(), Digest: digest, Tag: "v1"}
+		s.summarize(t.Context(), docker)
+		return s
+	}
+	source := inspect(job, cache)
+	assert.Equal(t, "running", source.Health)
+	assert.NoError(t, target.CanPromote(source))
+	assert.Error(t, target.CanPromote(inspect(cache)))
+	assert.Error(t, target.CanPromote(inspect(job, cache, compose.Instance{Service: "migrate", Status: "exited", ExitCode: 1})))
+	job.Status = "running"
+	assert.Error(t, target.CanPromote(inspect(job, cache)))
+	job.Status = "exited"
+	cache.Health = "unhealthy"
+	assert.Error(t, target.CanPromote(inspect(job, cache)))
+	cache.Status, cache.Health = "exited", ""
+	assert.Error(t, target.CanPromote(inspect(job, cache)))
+}
+
 func TestStorageAndHelperIdentity(t *testing.T) {
 	mount := compose.Mount{Type: "volume", Source: "uploads", Target: "/uploads"}
 	helper := compose.Instance{Service: "db", ID: "db1", Status: "running"}

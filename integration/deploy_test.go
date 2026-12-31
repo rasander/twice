@@ -56,13 +56,16 @@ func TestDeployAndPromote(t *testing.T) {
 	first, err := e.Preview(ctx, deployment.Request{Action: deployment.Deploy, Deployment: stage, Tag: "v1.10.0"})
 	require.NoError(t, err)
 	require.True(t, first.Target.Absent())
-	assert.Equal(t, []string{"helper"}, first.Dependencies)
+	assert.Equal(t, []string{"helper", "prepare"}, first.Dependencies)
 	assert.True(t, e.Read(ctx, stage).Absent())
 	require.NoError(t, e.Execute(ctx, first, f.progress(t)))
 	digestTwo := first.Digest
 	require.NotEqual(t, digestOne, digestTwo)
 	staging := e.Read(ctx, stage)
 	require.True(t, staging.Verified)
+	require.Equal(t, "running", staging.Health)
+	require.Equal(t, "prepared", f.compose(t, stage, "exec", "-T", "web", "cat", "/tenant/marker"))
+	require.Equal(t, "fixture", f.compose(t, stage, "exec", "-T", "web", "cat", "/settings"))
 	require.NotEmpty(t, helperID(staging))
 	require.Equal(t, digestTwo, staging.Digest)
 	require.Equal(t, digestOne, e.Read(ctx, prod).Digest)
@@ -221,7 +224,11 @@ func (f *fixture) docker(t *testing.T, args ...string) string {
 
 func (f *fixture) compose(t *testing.T, d config.Deployment, args ...string) string {
 	t.Helper()
-	return f.docker(t, append([]string{"compose", "-p", d.Project, "-f", d.Compose[0]}, args...)...)
+	cmd := []string{"compose", "-p", d.Project}
+	for _, file := range d.Compose {
+		cmd = append(cmd, "-f", file)
+	}
+	return f.docker(t, append(cmd, args...)...)
 }
 
 func (f *fixture) write(t *testing.T, file, body string) {
@@ -326,8 +333,28 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.write(t, "twice.yaml", fmt.Sprintf("version: 1\nstate_dir: %q\ndeployments:\n  app/production: production.yaml\n  app/staging: staging.yaml\n", f.path("state")))
 	for _, env := range []string{"production", "staging"} {
-		f.write(t, env+".yaml", "project: "+f.prefix+"-"+env+"\ncompose: [compose.yaml]\nrelease_services: [web, worker]\nwait_timeout: 15s\n")
+		files := "compose.yaml"
+		if env == "staging" {
+			files += ", staging.compose.yaml"
+		}
+		f.write(t, env+".yaml", "project: "+f.prefix+"-"+env+"\ncompose: ["+files+"]\nrelease_services: [web, worker]\nwait_timeout: 15s\n")
 	}
+	f.write(t, "staging.compose.yaml", `services:
+  web:
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    volumes:
+      - type: volume
+        source: uploads
+        target: /tenant
+        volume:
+          subpath: tenant
+  prepare:
+    image: busybox:1.37.0
+    command: ["sh", "-ec", "mkdir -p /uploads/tenant && echo prepared >/uploads/tenant/marker"]
+    volumes: [uploads:/uploads]
+`)
 	f.write(t, "fixture.txt", "fixture\n")
 	f.write(t, "compose.yaml", fmt.Sprintf(`services:
   web:
@@ -336,7 +363,7 @@ func newFixture(t *testing.T) *fixture {
     depends_on: [helper]
     stop_grace_period: 1s
     volumes: [uploads:/uploads, ./fixture.txt:/fixture.txt:ro, reports:/reports]
-    configs: [settings]
+    configs: [{source: settings, target: settings}]
     secrets: [test_secret]
   worker:
     image: %s:v1.9.0

@@ -86,6 +86,24 @@ func (s Status) GroupReady() bool {
 	return s.Issue == "" && allReplicas(s.Instances, s.ReleaseServices, compose.Instance.Ready)
 }
 
+// Release services must be running. Helpers can also be one-shot jobs,
+// but must satisfy every consumer's declared condition.
+func (s Status) ComponentReady(i compose.Instance) bool {
+	if slices.Contains(s.ReleaseServices, i.Service) {
+		return i.Ready()
+	}
+	dependency := false
+	for _, svc := range s.Model.Services {
+		if spec, ok := svc.Depends[i.Service]; ok {
+			if !spec.Ready(i) {
+				return false
+			}
+			dependency = true
+		}
+	}
+	return dependency || i.Ready()
+}
+
 func (e Engine) Read(ctx context.Context, d config.Deployment) Status {
 	s := Status{Deployment: d, Health: "invalid", Running: "—"}
 	if d.Issue != "" {
@@ -160,11 +178,11 @@ func (s *Status) summarize(ctx context.Context, docker compose.Client) {
 	for _, i := range s.Instances {
 		if i.Status == "running" {
 			running++
+			if i.Health == "healthy" {
+				healthy++
+			}
 		}
-		if i.Health == "healthy" {
-			healthy++
-		}
-		if i.Ready() {
+		if s.ComponentReady(i) {
 			active[i.Service] = true
 		} else {
 			all = false
