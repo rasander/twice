@@ -18,15 +18,21 @@ below fits an 80×24 terminal.
 ```text
  twice     cedar                    unix:///var/run/docker.sock    PRODUCTION
  ═══════════════════════════════════════════════════════════════════════════
+ ● Docker online · 6 running · 2 stopped       6 managed / 8 total containers
+ Docker disk  42% free (84.0 GiB) · 4 CPUs · 8.0 GiB RAM · 22 images
+ Deployments                                          2 of 2  ·  2 unmanaged
     APP        ENV        RUNNING    READY  HEALTH             CPU        MEM
-  › shop       PRODUCTION 1.37.0     3/3    ● running         3.2%  184.0 MiB
-    shop       staging    1.38.0     3/3    ● running         0.7%   16.4 MiB
+ ›▾ shop       PRODUCTION 1.37.0     3/3    ● running         3.2%  184.0 MiB
+    ├─ web #1             busybox:1.37.0    ● healthy         2.0%   96.0 MiB
+    ├─ worker #1          busybox:1.37.0    ● running         1.1%   64.0 MiB
+    └─ redis #1           redis:7-alpine    ● running         0.1%   24.0 MiB
+  ▸ shop       staging    1.38.0     3/3    ● running         0.7%   16.4 MiB
 
-   shop-production    web 1.37.0    worker 1.37.0    redis 7-alpine
+   shop/production  /  shop-production
    CPU 3.2%  MEM 184.0 MiB  Uptime 2h 14m
    Last deploy (UTC) 2026-12-29 12:00
 
- ↑↓/jk move    / filter    enter open    a actions    R reload YAML    q quit
+ ↑↓ move  Space collapse  +/- all  ↵ open  u unmanaged  / filter  ?  q quit
 ```
 
 Keep the selected row visible across refreshes and resizes. Use a cursor,
@@ -34,7 +40,11 @@ explicit environment names and health text so the view works without color.
 Show the selected environment in the header across screens. Use amber and
 a double rule for production. Label the production confirmation explicitly
 and keep Cancel focused.
-Keep deployments on one line. Hide Last deploy, Uptime, CPU and MEM in
+Keep each deployment on one line and use Space to toggle nested replica
+rows. Use `+` and `-` for the whole catalog. Show Docker availability,
+container counts and disk health. The `u` view lists unmanaged containers
+without opening them or exposing deployment actions.
+Hide Last deploy, Uptime, CPU and MEM in
 that order as the terminal narrows. `d` toggles the selected deployment's
 summary with all four values. `i` opens service details and file paths.
 A broken registry must never block the dashboard.
@@ -86,19 +96,26 @@ local actions accessible while tags load or if the registry is offline.
    Repository  index.docker.io/library/busybox
 
    Releases
-     TAG                   CREATED (UTC)     DETAILS
- ›   1.38.0                2026-05-13 02:21  stable · staging
-   ★ 1.37.0                2024-09-26 21:31  stable · saved · production
+     TAG       ALIASES         CREATED (UTC)     DETAILS
+ ›   1.38.0    1.38, latest    2026-05-13 02:21  stable · staging
+   ★ 1.37.0    1.37            2024-09-26 21:31  stable · saved · production
 
  enter preview    / filter    r refresh tags    a actions    g logs    esc back
 ```
 
-Use arrows or `j/k` in both lists. Show stable semantic versions in descending
-order, accepting an optional `v`. Group prereleases and other tags such as
-Git SHAs and `latest` separately. `/` filters locally. Mark a release as
-current in an environment only with matching digest evidence. Flag moved
-tags and mixed versions. Keep the running tag's ★ separate from the cursor
-and show its platform image's creation time in UTC when available.
+Use arrows or `j/k` in both lists. Sort by platform image creation time,
+newest first, with unknown dates last. Group only tags with identical
+nonempty top-level digests. Prefer full version tags and show other names
+as comma-separated aliases. `/` searches all tags and ←/→ selects the
+exact tag for preview. Keep the chosen tag selected while results arrive.
+Mark the running row with ★ only with matching digest evidence. Flag moved
+tags and mixed versions. Keep ★ separate from the cursor.
+Prioritize visible rows, back off on registry rate limits and automatically
+resume while the picker remains open. Reuse historical tag associations and
+creation times across sessions. Verify new and active tags and changed
+alias groups on a fresh list. Limit routine historical checks to 25 per list.
+Press `r` to recheck everything. Keep deployment decisions independent of
+the display cache.
 
 ### 4. Operate the selected deployment
 
@@ -245,6 +262,7 @@ version in Docker must leave the saved release unchanged.
 | R12 | Promote the running staging image | Confirm production receives the verified digest even after a tag moves. Preserve staging's saved release and both environments' YAML. |
 | R13 | Install or update Twice with one command | Default to stable releases. With `USE_PRERELEASE=1`, select the most recently published prerelease even before the first stable build. Verify the checksum and startup, preserve the current installation on failure and leave Docker, YAML and saved releases untouched. |
 | R14 | Publish Twice manually | Provide separate GitHub Actions for prereleases and stable releases. Require a matching version and passing checks. Merges and tag pushes must never publish builds. |
+| R15 | Inspect the host and expand deployments | Test nested rows, scrolling, expansion across reloads, Docker availability, accurate counts and low disk space. Verify that unmanaged containers are read-only. |
 
 ## Scope for the first release
 

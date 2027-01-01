@@ -109,6 +109,80 @@ func TestMissingCreationTimeKeepsDigest(t *testing.T) {
 	assert.True(t, image.Created.IsZero())
 }
 
+func TestReleasesUseFullDigestAndCreationTime(t *testing.T) {
+	tags := sortTags([]string{"latest", "main", "1.5", "1.5.0", "sha-20", "v9.0.0", "v2.0.0-rc.2", "lost", "unknown"})
+	newest := time.Date(2026, 9, 2, 0, 0, 2, 0, time.UTC)
+	common := "sha256:0123456789abcdef"
+	images := map[string]Metadata{
+		"latest":      {Digest: common + "a", Created: newest},
+		"main":        {Digest: common + "a"},
+		"1.5":         {Digest: common + "a"},
+		"1.5.0":       {Digest: common + "a"},
+		"sha-20":      {Digest: common + "b", Created: newest.Add(-time.Second)},
+		"v9.0.0":      {Digest: "old", Created: newest.Add(-time.Hour)},
+		"v2.0.0-rc.2": {Digest: "other", Created: newest.Add(-time.Hour)},
+		"lost":        {},
+	}
+	rows := Releases(tags, images)
+	require.Len(t, rows, 6)
+	assert.Equal(t, []string{"1.5.0", "1.5", "latest", "main"}, rows[0].Tags)
+	assert.Equal(t, newest, rows[0].Created)
+	assert.Equal(t, []string{"sha-20"}, rows[1].Tags)
+	assert.Equal(t, []string{"v9.0.0"}, rows[2].Tags)
+	assert.Equal(t, []string{"v2.0.0-rc.2"}, rows[3].Tags)
+	assert.Equal(t, []string{"lost"}, rows[4].Tags)
+	assert.Equal(t, []string{"unknown"}, rows[5].Tags)
+}
+
+func TestAliasesSharePlatformConfigAcrossConcurrentLookups(t *testing.T) {
+	config := `{"created":"2026-02-14T11:45:59Z","architecture":"arm64","os":"linux"}`
+	id := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":%q,"size":%d,"mediaType":"application/vnd.oci.image.config.v1+json"},"layers":[]}`, id, len(config))
+	var configs atomic.Int32
+	client, repo := testRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/team/app/tags/list":
+			fmt.Fprint(w, `{"tags":["v1.0.0","latest","main"]}`)
+		case "/v2/team/app/blobs/" + id:
+			configs.Add(1)
+			fmt.Fprint(w, config)
+		default:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			fmt.Fprint(w, manifest)
+		}
+	})
+	tags, err := client.Tags(t.Context(), repo, false)
+	require.NoError(t, err)
+	results := make(chan Metadata, len(tags))
+	for _, tag := range tags {
+		go func() {
+			image, err := client.Describe(t.Context(), repo, tag, "linux/arm64")
+			assert.NoError(t, err)
+			results <- image
+		}()
+	}
+	for range tags {
+		assert.False(t, (<-results).Created.IsZero())
+	}
+	assert.EqualValues(t, 1, configs.Load())
+}
+
+func TestDeniedConfigRetainsDigestAndReportsAccessFailure(t *testing.T) {
+	id := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("config")))
+	client, repo := testRegistry(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/team/app/blobs/"+id {
+			http.Error(w, "secret-sentinel", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+		fmt.Fprintf(w, `{"schemaVersion":2,"config":{"digest":%q,"size":6,"mediaType":"application/vnd.oci.image.config.v1+json"},"layers":[]}`, id)
+	})
+	image, err := client.Describe(t.Context(), repo, "main", "linux/arm64")
+	require.ErrorIs(t, err, ErrAccess)
+	assert.NotEmpty(t, image.Digest)
+	assert.True(t, image.Created.IsZero())
+}
+
 func TestTaggedReleases(t *testing.T) {
 	var requests atomic.Int32
 	r, repo := testRegistry(t, func(w http.ResponseWriter, r *http.Request) {

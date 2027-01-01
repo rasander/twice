@@ -45,7 +45,8 @@ func (m *Model) prepare(r deployment.Request) tea.Cmd {
 			return nil
 		}
 		r.Tag = m.tag
-		r.ExpectedDigest = m.images[m.tag].Digest
+		r.ExpectedDigest = m.tagScan.Images[m.tag].Digest
+		m.tagPinned = true
 	}
 	m.enter(preview)
 	m.operation = operationView{log: new(deploylog.Log), title: string(r.Action), phase: "Preparing preview"}

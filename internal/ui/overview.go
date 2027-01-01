@@ -113,18 +113,9 @@ func (m *Model) componentRow(w int, s deployment.Status, i compose.Instance, now
 	} else if m.fetching && i.Status == "running" {
 		cpu, mem = "…", "…"
 	}
-	status := i.Status
-	if status == "running" && i.Health != "" {
-		status = i.Health
-	} else if status == "exited" && s.ComponentReady(i) {
-		status = "completed"
-	}
-	label := i.Service
-	if i.ID != "" {
-		label = i.Label()
-	}
+	label, status := componentLabel(s, i)
 	deployed, up := componentTimes(i, now)
-	line := componentLine(w-3, clean(label), clean(componentImage(s, i)), dot(clean(status)), cpu, mem, deployed, up)
+	line := componentLine(w-3, label, clean(componentImage(s, i)), dot(status), cpu, mem, deployed, up)
 	return paletteFor(s.ID).selected(line, m.componentFocus && componentKey(i) == m.componentID, w)
 }
 
@@ -148,6 +139,20 @@ func (m *Model) currentComponent() (compose.Instance, bool) {
 }
 
 // Helpers
+
+func componentLabel(s deployment.Status, i compose.Instance) (string, string) {
+	status := i.Status
+	if status == "running" && i.Health != "" {
+		status = i.Health
+	} else if status == "exited" && s.ComponentReady(i) {
+		status = "completed"
+	}
+	label := i.Service
+	if i.ID != "" {
+		label = i.Label()
+	}
+	return clean(label), clean(status)
+}
 
 func readiness(s deployment.Status, items []compose.Instance) string {
 	ready := 0

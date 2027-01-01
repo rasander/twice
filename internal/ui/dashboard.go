@@ -6,6 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/rasander/twice/internal/compose"
 	"github.com/rasander/twice/internal/deployment"
 )
 
@@ -18,11 +21,23 @@ type dashboardLayout struct {
 
 func (m *Model) dashboardView(w int) []string {
 	ids := m.ids()
+	now := time.Now()
+	rows, summary, room := m.dashboardSpace(w, now)
 	title := bright.Render("Deployments")
 	if m.filter != "" {
 		title += "  / " + clean(m.filter)
 	}
-	rows := []string{pair(title, muted.Render(fmt.Sprintf("%d of %d", len(ids), len(m.catalog.Deployments))), w), ""}
+	hint := fmt.Sprintf("%d of %d", len(ids), len(m.catalog.Deployments))
+	if h := m.machine; h != nil && h.ServerVersion != "" && !h.InventoryError {
+		count := fmt.Sprintf("%d unmanaged", len(h.Unmanaged))
+		if w >= 60 {
+			hint += "  ·  " + count
+		} else {
+			hint = count
+		}
+	}
+	titleRow := len(rows)
+	rows = append(rows, pair(title, muted.Render(hint), w))
 	if len(ids) == 0 {
 		if m.filter != "" {
 			return append(rows, "No matches · Esc clears the filter")
@@ -31,18 +46,71 @@ func (m *Model) dashboardView(w int) []string {
 	}
 	layout := newDashboardLayout(w)
 	rows = append(rows, muted.Render("   "+layout.header()))
-	now := time.Now()
-	var summary []string
-	if m.expanded && m.height >= 19 {
-		summary = m.dashboardSummary(w, now)
-	}
-	from, to := window(len(ids), slices.Index(ids, m.selected), m.height-8-len(summary))
-	for _, id := range ids[from:to] {
+	start := m.dashboardStart(ids, room)
+	for _, id := range ids[start:] {
+		if room == 0 {
+			break
+		}
 		s := m.status[id]
-		cpu, mem := m.usageFor(s.Instances)
-		rows = append(rows, layout.row(s, cpu, mem, now, id == m.selected))
+		children := components(s)
+		rows = append(rows, m.deploymentRow(layout, s, children, now))
+		room--
+		if !m.openDeployments[id] {
+			continue
+		}
+		from := 0
+		if id == m.selected && len(children) > room {
+			from = min(m.childOffset, len(children)-room)
+			rows[titleRow] = pair(title, muted.Render(fmt.Sprintf("←→ %d–%d of %d", from+1, from+room, len(children))), w)
+		}
+		for idx := from; idx < len(children) && room > 0; idx++ {
+			i := children[idx]
+			cpu, mem := m.usageFor([]compose.Instance{i})
+			rows = append(rows, layout.childRow(s, i, cpu, mem, now, idx == len(children)-1))
+			room--
+		}
 	}
 	return append(rows, summary...)
+}
+
+// Reserve the selected deployment and its children before fitting
+// complete groups above it. Always start at a parent row.
+func (m *Model) dashboardStart(ids []string, room int) int {
+	start := max(0, slices.Index(ids, m.selected))
+	for i := start; i >= 0 && room > 0; i-- {
+		room--
+		if m.openDeployments[ids[i]] {
+			room -= len(components(m.status[ids[i]]))
+		}
+		if room >= 0 {
+			start = i
+		}
+	}
+	return start
+}
+
+func (m *Model) dashboardSpace(w int, now time.Time) ([]string, []string, int) {
+	header := m.hostRows(w)
+	if m.height >= 20 {
+		header = append(header, "")
+	}
+	room := m.height - 7 - len(header) // Frame, deployment title and column headings.
+	var summary []string
+	if m.showSummary && m.height >= 19 && m.selected != "" {
+		summary = m.dashboardSummary(w, now)
+		if room-len(summary) < 3 {
+			summary = nil
+		}
+	}
+	return header, summary, room - len(summary)
+}
+
+func (m *Model) scrollChildren(forward bool) {
+	if !m.openDeployments[m.selected] {
+		return
+	}
+	_, _, room := m.dashboardSpace(m.width-4, time.Now())
+	m.childOffset = pageOffset(m.childOffset, max(1, room-1), len(components(m.status[m.selected])), forward)
 }
 
 func (m *Model) dashboardSummary(w int, now time.Time) []string {
@@ -53,7 +121,7 @@ func (m *Model) dashboardSummary(w int, now time.Time) []string {
 		rows = append(rows, warn.Render(clean(s.Issue)), muted.Render(clean(s.Path)))
 	case s.Absent():
 		rows = append(rows, "Press Enter to inspect components and actions", muted.Render(s.Model.Repository))
-	default:
+	case !m.openDeployments[s.ID]:
 		var summary []string
 		for _, i := range s.Instances {
 			summary = append(summary, i.Label()+" "+i.Status)
@@ -109,7 +177,7 @@ func (l dashboardLayout) metrics(cpu, mem, deployed, up string) string {
 	return line
 }
 
-func (l dashboardLayout) row(s deployment.Status, cpu, mem string, now time.Time, active bool) string {
+func (m *Model) deploymentRow(l dashboardLayout, s deployment.Status, items []compose.Instance, now time.Time) string {
 	app, env, _ := strings.Cut(s.ID, "/")
 	theme := paletteFor(s.ID)
 	if theme.production {
@@ -128,12 +196,47 @@ func (l dashboardLayout) row(s deployment.Status, cpu, mem string, now time.Time
 	case s.Drift:
 		health = warn.Render("◆ drift")
 	}
-	line := l.identity(app, env, clean(s.Running), readiness(s, components(s)), health)
+	cpu, mem := m.usageFor(s.Instances)
+	line := l.identity(app, env, clean(s.Running), readiness(s, items), health)
 	line += l.metrics(cpu, mem, lastDeploy(s), uptime(s.RunningSince(), now))
-	return theme.selected(line, active, l.width)
+	fold := "▸ "
+	if m.openDeployments[s.ID] {
+		fold = "▾ "
+	}
+	if s.ID == m.selected {
+		return theme.focus.Render(pad("›"+fold+clean(ansi.Strip(line)), l.width))
+	}
+	return muted.Render(" "+fold) + clip(line, l.width-3)
+}
+
+func (l dashboardLayout) childRow(s deployment.Status, i compose.Instance, cpu, mem string, now time.Time, last bool) string {
+	branch := "├─ "
+	if last {
+		branch = "└─ "
+	}
+	imageWidth := l.column
+	if l.showReady {
+		imageWidth += 7
+	}
+	label, status := componentLabel(s, i)
+	deployed, up := componentTimes(i, now)
+	line := muted.Render("   "+branch) + pad(label, 2*l.column-4) + " "
+	line += muted.Render(pad(clean(componentImage(s, i)), imageWidth-1)) + " "
+	return line + pad(dot(status), 13) + l.metrics(cpu, mem, deployed, up)
 }
 
 // Helpers
+
+// The last page can overlap its predecessor. Step back to the previous
+// page boundary so reversing direction restores the same rows.
+func pageOffset(offset, size, total int, forward bool) int {
+	last := max(0, total-size)
+	offset = min(offset, last)
+	if forward {
+		return min(last, (offset/size+1)*size)
+	}
+	return max(0, offset-1) / size * size
+}
 
 func newDashboardLayout(w int) dashboardLayout {
 	l := dashboardLayout{width: w}

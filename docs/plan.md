@@ -10,7 +10,7 @@ verification and recovery procedures.
 | Stage | Implementation | Checks |
 | --- | --- | --- |
 | 0 · Harness and release state | Go module, Make, CI, [release store](../internal/state/release.go) and [operation records](../internal/state/operation.go) | Atomic replacement, locking, interrupted operations and independent versions |
-| 1 · Dashboard (R1–R2, R9) | [Launcher](../cmd/twice/main.go), [catalog](../internal/config/config.go), [deployment list](../internal/ui/dashboard.go) and [deployment overview](../internal/ui/overview.go) | Keyboard selection, component actions, live stats, deployment times, uptime, responsive columns, reload and invalid files |
+| 1 · Dashboard (R1–R2, R9, R15) | [Launcher](../cmd/twice/main.go), [catalog](../internal/config/config.go), [deployment list](../internal/ui/dashboard.go), [host health](../internal/ui/host.go) and [deployment overview](../internal/ui/overview.go) | Expansion, host inventory, read-only navigation, component actions, live stats, deployment times, uptime, responsive columns, reload and invalid files |
 | 2 · Inventory (R2–R4, R8–R9) | [Compose model](../internal/compose/model.go) and [live status](../internal/deployment/status.go) | Render checks, multiple mounts, scoped inspection, replicas and drift |
 | 3 · Release picker (R5, R10) | [Registry client](../internal/registry/registry.go) and [release view](../internal/ui/releases.go) | Pagination, sorting, credentials, moved tags, cancellation and errors |
 | 4 · Action menu (R6–R7, R11) | [Keyboard flow](../internal/ui/keys.go), [deployment log](../internal/ui/operation.go), [stats](../internal/ui/stats.go), console and restart | Live command output, history, scoped restarts and terminal checks |
@@ -76,6 +76,11 @@ a live release service to different storage.
   and scoped container inspection for the project's actual service instances.
   Verify project and service labels, exclude one-off jobs and handle JSON
   Lines. Test against the supported plugin versions before setting a minimum.
+- [Host discovery](../internal/compose/host.go) uses formatted Docker info
+  and container listings plus a local filesystem space check. Keep this
+  read-only inventory separate from actionable Compose instances. Determine
+  [project ownership](../internal/deployment/host.go) independently of the
+  dashboard filter and individual deployment scans.
 - Use [stats](https://docs.docker.com/reference/cli/docker/container/stats/)
   snapshots and bounded logs for the current view. Run
   [exec](https://docs.docker.com/reference/cli/docker/container/exec/) against
@@ -107,12 +112,19 @@ check is `running`.
 Fetch [OCI tags](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#listing-tags)
 when the operator chooses Release or refreshes the picker. Opening the
 deployment dashboard uses only local Docker data. Follow pagination,
-deduplicate, then group and sort locally. Load metadata for visible rows
-with at most three concurrent lookups, prioritizing the cursor and running
-tag. For multi-platform tags, use the requested platform's
+deduplicate, then check new, active, changed and due tags with at most six
+concurrent lookups (three on Docker Hub). Prioritize the cursor, running
+tag and visible rows. Share a [rate limit](../internal/registry/limits.go)
+across repositories on a single registry and honor `Retry-After`.
+Group tags by full registry digest and order the rows newest first as
+results arrive. Preserve an explicit selection by tag. For multi-platform
+tags, use the requested platform's
 [image creation time](https://github.com/opencontainers/image-spec/blob/main/config.md#properties)
-and keep the top-level digest for deployment. Cache display data by
-repository, platform and tag. Resolve deployment requests independently.
+and keep the top-level digest for deployment. Reuse a complete listing for
+one minute. Persist the [tag index](../internal/registry/index.go) and
+[creation dates](../internal/registry/cache.go) separately. The
+[refresh policy](registry-cache.md) schedules historical checks and
+revalidates affected alias groups. Resolve deployment requests independently.
 
 ### Persistent release state
 

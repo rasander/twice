@@ -112,6 +112,38 @@ removes containers, volumes or saved state.
 
 ## Deployment list
 
+The host summary refreshes with the deployment list every six seconds.
+It shows whether the local Docker daemon responds, counts containers and
+flags unhealthy, restarting or paused containers. When space permits it
+includes the engine version, CPU count, memory capacity and image count.
+If the daemon or inventory is unavailable, the dashboard reports that
+condition instead of showing zero containers.
+
+**Managed** counts containers carrying a Compose project label that matches
+a valid catalog entry and a nonempty service label. It includes stopped
+replicas and excludes one-off `docker compose run` containers. **Total**
+includes every container on the selected daemon. Filtering deployments
+doesn't affect either count.
+
+**Docker disk** measures space available on the filesystem containing the
+daemon's data directory on Linux. If that path is inaccessible, Docker is
+unavailable or the engine runs in Docker Desktop, **Host disk /** shows
+the host root filesystem. This fallback does not measure free space inside
+Docker Desktop's virtual machine. **LOW** appears at 20% free or less
+and **CRITICAL** at 10% or less. These checks never remove Docker resources.
+
+Press Space to expand or collapse a deployment. Use `+` or `-` to expand
+or collapse the entire catalog, including filtered-out deployments.
+The nested rows show each replica's image, state, resource use and, on wider
+terminals, container creation time and uptime. Use ←/→ to page through a
+long group. Up and Down still move between deployments. Expansion follows
+the deployment ID across refreshes and YAML reloads.
+
+Press `u` to see **Unmanaged containers**. Use ↑/↓ or PgUp/PgDn to scroll,
+`r` to refresh and `u`, `q` or Esc to return. You cannot open or operate
+containers in this view. Refreshing it only checks the host and container
+inventory. Per-deployment Compose inspections resume on the dashboard.
+
 The outer list samples CPU and memory for all running containers in the
 catalog together. Each row totals its own replicas and helpers. Both dashboards
 count each missing service as one unavailable component under **Ready**. Last deploy
@@ -202,13 +234,38 @@ directory, as it includes local paths, project names and image references.
   deployments target the release group only. Provision unrelated services
   separately if needed.
 - Publish a distinct tag for each build. Authenticate to the registry with
-  Docker. The release picker reads standard OCI tag pages and caches lists
-  and display metadata in memory for one minute. Press `r` to refresh both.
+  Docker. Twice uses the standard OCI registry API and Docker credentials
+  for all registries, including GHCR. It caches the tag list and tag
+  lookups in memory for one minute. Press `r` to recheck the tags.
+- The picker starts with up to six concurrent tag lookups per registry,
+  or three for Docker Hub. It prioritizes the selected tag, running tag
+  and visible rows. An HTTP 429 pauses that registry and halves concurrency
+  down to one. The countdown follows `Retry-After` when supplied. Without
+  a usable delay, repeated throttling increases the wait from five seconds
+  to at most five minutes. Twice resumes automatically while the picker
+  is open and gradually restores concurrency after successful lookups.
+  For a permission error, check `docker login` and press `r` to retry.
 - **Created (UTC)** comes from the platform image's configuration. A push,
-  retag or deployment may have happened later. A dash means the timestamp
-  was missing or unavailable. The star marks the running tag in the current
-  environment only when its registry digest matches the live image. Other
-  aliases can reference the same image without getting the star.
+  retag or deployment may have happened later. Twice checks every tag
+  on the first scan and sorts by creation time, newest first. Undated images
+  appear last.
+- The [tag cache](registry-cache.md) under `<state_dir>/cache/registry/`
+  stores creation dates and the digests last observed for hashed tag names.
+  The picker shows cached rows once the registry returns a complete tag list.
+  Each fresh list checks new, running, saved, floating and recently moved
+  tags and their aliases, plus up to 25 overdue historical tags. When a tag
+  moves, Twice checks both affected groups. Stable tags can go weeks between
+  checks, so a displayed association may be stale. Use `r` to force a full
+  check. Removing the cache leaves verified releases and history intact.
+- A failed check leaves the previous result unverified and does not reset
+  its expiry. A missing or unwritable cache does not block the picker.
+- Tags pointing to the same full manifest or index digest share one row.
+  Twice prefers a full stable version as the display name. The star marks
+  the row containing the running tag, including an alias, once the tag
+  has been checked and its digest matches the live image. Use ←/→ to
+  cycle through all names, including any that do not fit. Filtering with
+  `/` matches aliases too. The footer
+  identifies the exact tag that Enter will preview and save on success.
 - New tag selections resolve to a digest at preview and again inside the
   project lock. A moved tag invalidates that preview. Saved redeploys and
   promotions use the digest directly. The registry must still serve it.

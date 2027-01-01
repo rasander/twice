@@ -3,7 +3,6 @@ package ui
 import (
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -189,6 +188,17 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	switch m.screen {
 	case dashboard, overview, releases:
 		return m.browseKey(k, delta)
+	case unmanaged:
+		switch k {
+		case "u":
+			return m.returnToPage("")
+		case "r":
+			return m.scan()
+		}
+		if delta != 0 {
+			m.scrollUnmanaged(delta, k == "pgup" || k == "pgdown")
+		}
+		return nil
 	case preview, previewLog, operationResult, history:
 		return m.operationKey(msg)
 	case confirm:
@@ -226,7 +236,9 @@ func (m *Model) filterKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.screen == dashboard {
 		m.ensureSelection()
 	} else {
-		m.ensureTag()
+		m.notice = ""
+		m.tagPinned = false
+		m.rebuildReleases()
 	}
 	return nil
 }
@@ -243,7 +255,7 @@ func (m *Model) escape() tea.Cmd {
 	case releases:
 		if m.tagFilter != "" {
 			m.tagFilter = ""
-			m.ensureTag()
+			m.rebuildReleases()
 			return nil
 		}
 		return m.openOverview()
@@ -377,6 +389,27 @@ func (m *Model) browseKey(k string, delta int) tea.Cmd {
 		m.editing = m.screen != overview
 		return nil
 	}
+	if m.screen == dashboard {
+		switch k {
+		case "u":
+			m.enter(unmanaged)
+			if m.machine == nil {
+				return m.scan()
+			}
+			return nil
+		case "+", "-":
+			clear(m.openDeployments)
+			if k == "+" {
+				for _, d := range m.catalog.Deployments {
+					m.openDeployments[d.ID] = true
+				}
+			}
+			m.childOffset = 0
+			return nil
+		case "r":
+			return m.scan()
+		}
+	}
 	if m.selected == "" {
 		return nil
 	}
@@ -384,6 +417,17 @@ func (m *Model) browseKey(k string, delta int) tea.Cmd {
 		return m.componentAction(k)
 	}
 	switch k {
+	case "space", " ":
+		if m.screen == dashboard {
+			m.openDeployments[m.selected] = !m.openDeployments[m.selected]
+			m.childOffset = 0
+		}
+	case "left", "right":
+		if m.screen == releases {
+			m.cycleAlias(k == "right")
+		} else if m.screen == dashboard {
+			m.scrollChildren(k == "right")
+		}
 	case "tab", "shift+tab":
 		if m.screen == overview {
 			m.notice = ""
@@ -396,7 +440,7 @@ func (m *Model) browseKey(k string, delta int) tea.Cmd {
 		m.openMenu(actions)
 	case "d":
 		if m.screen == dashboard {
-			m.expanded = !m.expanded
+			m.showSummary = !m.showSummary
 		} else {
 			return m.action(k)
 		}
@@ -437,8 +481,6 @@ func (m *Model) moveCursor(delta int) {
 			m.overviewCursor = max(0, min(m.overviewCursor+delta, len(primaryActions)-1))
 		}
 	case releases:
-		tags := m.filteredTags()
-		m.tag = at(tags, slices.Index(tags, m.tag)+delta)
-		m.peekAt = time.Now().Add(350 * time.Millisecond)
+		m.moveRelease(delta)
 	}
 }

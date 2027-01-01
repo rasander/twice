@@ -3,8 +3,10 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ type screen int
 
 const (
 	dashboard screen = iota
+	unmanaged
 	overview
 	releases
 	actions
@@ -57,21 +60,31 @@ type Model struct {
 	reading           map[string]bool
 	scans             chan struct{}
 	nextScan          time.Time
+	machine           *deployment.Host
+	readingHost       bool
+	unmanagedOffset   int
+	openDeployments   map[string]bool
+	childOffset       int
 	// Only the update loop writes selection and view state.
 	screen, back                     screen
 	selected, filter, tagFilter, tag string
-	editing, expanded                bool
+	editing, showSummary             bool
 	menuChoice                       string
 	overviewCursor                   int
 	componentFocus                   bool
 	componentID                      string
 	viaMenu                          bool
 	tags                             []string
-	tagBusy                          bool
+	releaseRows                      []registry.Release
+	tagPinned, rowsDirty             bool
+	nextTag                          int
+	tagBusy, forceScan               bool
 	tagError                         string
-	images                           map[string]registry.Metadata
+	tagScan                          registry.Scan
+	failedTags                       int
 	loading                          map[string]bool
-	peekAt                           time.Time
+	lookupError                      string
+	retryAt                          time.Time
 	plan                             deployment.Plan
 	accept                           bool
 	operation                        operationView
@@ -101,9 +114,15 @@ type inspected struct {
 	status deployment.Status
 }
 
+type hostRead struct {
+	gen  int
+	host deployment.Host
+}
+
 type listed struct {
 	visit int
 	tags  []string
+	scan  registry.Scan
 	err   error
 }
 
@@ -111,6 +130,8 @@ type resolved struct {
 	visit int
 	tag   string
 	image registry.Metadata
+	also  []string
+	err   error
 }
 
 type measured struct {
@@ -145,14 +166,15 @@ func New(ctx context.Context, path string) *Model {
 	v := viewport.New()
 	v.SoftWrap = true
 	return &Model{
-		ctx:      ctx,
-		host:     host,
-		engine:   deployment.Engine{Path: path, Registry: &registry.Client{}},
-		view:     v,
-		scans:    make(chan struct{}, 4),
-		expanded: true,
-		width:    80,
-		height:   24,
+		ctx:             ctx,
+		host:            host,
+		engine:          deployment.Engine{Path: path, Registry: &registry.Client{}},
+		view:            v,
+		scans:           make(chan struct{}, 4),
+		openDeployments: make(map[string]bool),
+		showSummary:     true,
+		width:           80,
+		height:          24,
 	}
 }
 
@@ -163,6 +185,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.sizeView()
+		m.scrollUnmanaged(0, false)
 		if (m.screen == logs || m.screen == applying || m.screen == preview) && m.follow {
 			m.view.GotoBottom()
 		}
@@ -172,22 +195,39 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.onLoaded(msg)
 	case inspected:
 		return m, m.onInspected(msg)
+	case hostRead:
+		if msg.gen == m.gen {
+			m.readingHost = false
+			m.machine = &msg.host
+			m.scrollUnmanaged(0, false)
+		}
 	case listed:
 		if msg.visit != m.visit {
 			return m, nil
 		}
 		m.tagBusy = false
 		if msg.err != nil {
+			if errors.Is(msg.err, registry.ErrRateLimit) {
+				m.retryAt = m.engine.Registry.Limits(m.status[m.selected].Model.Repository).RetryAt
+			}
 			m.tagError = msg.err.Error()
 			return m, nil
 		}
 		m.tags = msg.tags
-		m.ensureTag()
-		return m, m.loadVisibleImages()
+		m.tagScan = msg.scan
+		if m.tagScan.Pending == nil {
+			m.tagScan = registry.Uncached(m.tags)
+		}
+		for _, verified := range m.tagScan.Checked {
+			if !verified {
+				m.failedTags++
+			}
+		}
+		m.rebuildReleases()
+		return m, m.loadImages()
 	case resolved:
 		if msg.visit == m.visit {
-			delete(m.loading, msg.tag)
-			m.images[msg.tag] = msg.image
+			return m, m.onResolved(msg)
 		}
 	case measured:
 		m.onMeasured(msg)
@@ -206,6 +246,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Ignore any inspections that started before the operation.
 			m.gen++
 			clear(m.reading)
+			m.readingHost = false
+			m.machine = nil
 			m.back = overview
 			m.endOperation(msg.err)
 			return m, m.scan()
@@ -242,8 +284,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.ready && now.After(m.nextScan) && m.screen != applying {
 			cmds = append(cmds, m.scan())
 		}
-		if m.screen == releases && now.After(m.peekAt) {
-			cmds = append(cmds, m.loadVisibleImages())
+		if m.screen == releases {
+			if m.rowsDirty {
+				m.rebuildReleases()
+			}
+			if !m.retryAt.IsZero() && !now.Before(m.retryAt) {
+				m.retryAt = time.Time{}
+				if m.tagError != "" {
+					cmds = append(cmds, m.openReleases(m.forceScan))
+				} else {
+					cmds = append(cmds, m.loadImages())
+				}
+			}
 		}
 		if (m.screen == stats || m.screen == dashboard || m.screen == overview) && !m.fetching && now.After(m.nextStats) {
 			cmds = append(cmds, m.measure())
@@ -272,6 +324,12 @@ func (m *Model) onLoaded(msg loaded) tea.Cmd {
 	}
 	m.engine.Docker = msg.docker
 	m.catalog = msg.catalog
+	if client, ok := m.engine.Registry.(*registry.Client); ok && m.catalog.StateDir != "" {
+		dir := filepath.Join(m.catalog.StateDir, "cache", "registry")
+		if client.CacheDir != dir {
+			m.engine.Registry = &registry.Client{CacheDir: dir, Keychain: client.Keychain}
+		}
+	}
 	if msg.localErr != nil {
 		m.notice = msg.localErr.Error()
 	}
@@ -285,6 +343,11 @@ func (m *Model) onLoaded(msg loaded) tea.Cmd {
 		}
 		m.status[d.ID] = s
 	}
+	for id := range m.openDeployments {
+		if _, ok := m.status[id]; !ok {
+			delete(m.openDeployments, id)
+		}
+	}
 	m.ensureSelection()
 	if msg.reopen != "" && msg.reopen == m.selected {
 		return tea.Batch(m.openOverview(), m.scan())
@@ -297,7 +360,7 @@ func (m *Model) onInspected(msg inspected) tea.Cmd {
 		return nil
 	}
 	s := msg.status
-	m.reading[s.ID] = false
+	delete(m.reading, s.ID)
 	if m.screen == applying {
 		return nil
 	}
@@ -353,11 +416,15 @@ func (m *Model) reload() tea.Cmd {
 	m.ready = false
 	m.failure = ""
 	m.reading = map[string]bool{}
+	m.readingHost = false
+	m.machine = nil
+	m.childOffset = 0
 	m.status = map[string]deployment.Status{}
 	m.catalog = config.Catalog{}
 	m.metrics = nil
 	m.metricError = ""
 	m.tags = nil
+	m.releaseRows = nil
 	gen, path, ctx := m.gen, m.engine.Path, m.root
 	return func() tea.Msg {
 		c, err := config.Load(path)
@@ -378,10 +445,14 @@ func (m *Model) enter(s screen) {
 	m.screen = s
 	switch s {
 	case dashboard:
+		m.nextScan = time.Time{}
 		m.nextStats = time.Time{}
 		m.componentFocus = false
 		m.componentID = ""
 		m.overviewCursor = 0
+		m.back = dashboard
+	case unmanaged:
+		m.unmanagedOffset = 0
 		m.back = dashboard
 	case overview, releases:
 		m.back = s
@@ -402,11 +473,21 @@ func (m *Model) sizeView() {
 
 func (m *Model) scan() tea.Cmd {
 	m.nextScan = time.Now().Add(6 * time.Second)
-	if m.engine.Docker.Host == "" || !m.ready {
+	if !m.ready || m.failure != "" {
 		return nil
 	}
 	var cmds []tea.Cmd
 	ctx, e, gen := m.root, m.engine, m.gen
+	if (m.screen == dashboard || m.screen == unmanaged) && !m.readingHost {
+		m.readingHost = true
+		catalog := m.catalog
+		cmds = append(cmds, func() tea.Msg {
+			return hostRead{gen: gen, host: e.ReadHost(ctx, catalog)}
+		})
+	}
+	if m.screen == unmanaged || e.Docker.Host == "" {
+		return tea.Batch(cmds...)
+	}
 	for _, d := range m.catalog.Deployments {
 		if d.Issue != "" || m.reading[d.ID] {
 			continue
@@ -448,9 +529,12 @@ func (m *Model) selectID(id string) {
 		return
 	}
 	m.selected = id
+	m.childOffset = 0
 	m.tag = ""
+	m.tagPinned = false
 	m.tagFilter = ""
 	m.tags = nil
+	m.releaseRows = nil
 	m.notice = ""
 }
 
