@@ -87,8 +87,11 @@ the B group needs routine checks, unless A is deployed, saved or due.
 - Use a private, versioned index per repository under
   `<state_dir>/cache/registry/`. Hash tag names for lookup. Batch writes
   and atomically replace the index, merging newer observations from other
-  sessions under a short lock. Skip a cache write if the lock is still busy
-  after 100 ms. Discard deleted associations after a complete list.
+  sessions under a short lock. A pending alias check survives a merge
+  until a newer observation supersedes it. If the lock is still busy after
+  100 ms, skip the write and keep the updated digests and pending checks
+  in memory for the next successful listing. Discard deleted associations
+  after a complete list.
   Never store credentials or manifests.
   A missing, invalid or unwritable cache must leave live browsing available.
 

@@ -36,8 +36,6 @@ func (c *Client) indexPath(repository string) string {
 	return filepath.Join(c.dateDir(repository), "tags-v1.json")
 }
 
-// Merge under a repository lock. Only the most recent complete listing
-// determines membership, so a late scan cannot resurrect a deleted tag.
 func (idx tagIndex) save(path string) {
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return
@@ -60,18 +58,35 @@ func (idx tagIndex) save(path string) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	disk := readIndex(path)
-	if disk.Listed.After(idx.Listed) {
-		idx, disk = disk, idx
-	}
-	for key, current := range idx.Tags {
-		if other, ok := disk.Tags[key]; ok && other.Checked.After(current.Checked) && validRecord(other, time.Now()) {
-			idx.Tags[key] = other
-		}
-	}
+	idx = idx.merge(readIndex(path))
 	if data, err := json.Marshal(idx); err == nil {
 		writeCacheFile(path, data)
 	}
+}
+
+// Merge into the newest complete listing so a late scan cannot restore
+// deleted tags. Both inputs are private snapshots.
+func (idx tagIndex) merge(other tagIndex) tagIndex {
+	if other.Listed.After(idx.Listed) {
+		idx, other = other, idx
+	}
+	now := time.Now()
+	for key, current := range idx.Tags {
+		r, ok := other.Tags[key]
+		if !ok {
+			continue
+		}
+		switch {
+		case r.Checked.After(current.Checked) && validRecord(r, now):
+			idx.Tags[key] = r
+		case r.Recheck && r.Digest == current.Digest && r.Checked.Equal(current.Checked):
+			// Invalidating an alias leaves its last successful check intact.
+			// Only a newer observation can clear the pending check.
+			current.Recheck = true
+			idx.Tags[key] = current
+		}
+	}
+	return idx
 }
 
 func (idx tagIndex) snapshot() tagIndex {

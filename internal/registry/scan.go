@@ -60,7 +60,7 @@ func (c *Client) Snapshot(ctx context.Context, repository, platform string, acti
 	inMemory := maps.Clone(list.images)
 	c.mu.Unlock()
 	h := list.history
-	if h == nil {
+	if h == nil || list.until.IsZero() {
 		return Scan{}
 	}
 	s, idx := h.plan(active)
@@ -254,8 +254,14 @@ func (h *tagHistory) flush() {
 
 // Helpers
 
-func newHistory(path string, tags []string, listed time.Time, force bool) *tagHistory {
+func newHistory(path string, tags []string, listed time.Time, force bool, previous *tagHistory) *tagHistory {
 	prev := readIndex(path)
+	if previous != nil && previous.path == path {
+		previous.mu.Lock()
+		memory := previous.index.snapshot()
+		previous.mu.Unlock()
+		prev = memory.merge(prev)
+	}
 	h := &tagHistory{
 		path:    path,
 		index:   tagIndex{Version: 1, Listed: listed, Tags: make(map[string]tagRecord, len(tags))},

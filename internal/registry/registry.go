@@ -66,8 +66,10 @@ func (c *Client) Tags(ctx context.Context, repository string, refresh bool) ([]s
 	c.mu.Lock()
 	v := c.cache[repository]
 	reuse := !refresh && time.Now().Before(v.until)
-	if !reuse {
-		delete(c.cache, repository)
+	if !reuse && v.history != nil {
+		// Hide the old listing until every page succeeds. Retain observations
+		// across failed relists even if the optional disk cache was busy.
+		c.cache[repository] = cached{history: v.history}
 	}
 	c.mu.Unlock()
 	if reuse {
@@ -93,7 +95,7 @@ func (c *Client) Tags(ctx context.Context, repository string, refresh bool) ([]s
 		return nil, ctx.Err()
 	}
 	warm := c.hasDates(repository)
-	history := newHistory(c.indexPath(repository), tags, listed, refresh)
+	history := newHistory(c.indexPath(repository), tags, listed, refresh, v.history)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -197,7 +199,7 @@ func (c *Client) Resolve(ctx context.Context, repository, tag string) (string, e
 	if h != nil && h.invalidateMove(tag, digest) {
 		c.mu.Lock()
 		if c.cache[repository].history == h {
-			delete(c.cache, repository)
+			c.cache[repository] = cached{history: h}
 		}
 		c.mu.Unlock()
 	}

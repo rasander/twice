@@ -111,11 +111,7 @@ func TestDeletedAndReappearingAliases(t *testing.T) {
 }
 
 func TestLivePreviewInvalidatesHistoricalGroups(t *testing.T) {
-	f := newTagFixture(t)
-	f.add("v1.0.0", 1)
-	f.add("sha-1234abc", 1)
-	f.add("v2.0.0", 2)
-	f.add("v3.0.0", 3)
+	f := newAliasFixture(t)
 	client := f.client(t)
 	f.finish(t, client, f.scan(t, client, false))
 	client = f.client(t)
@@ -328,4 +324,14 @@ func (f *tagFixture) finish(t *testing.T, c *Client, scan Scan) []string {
 func newTagFixture(t *testing.T) *tagFixture {
 	t.Helper()
 	return &tagFixture{dir: t.TempDir(), tags: map[string]string{}}
+}
+
+func newAliasFixture(t *testing.T) *tagFixture {
+	t.Helper()
+	f := newTagFixture(t)
+	f.add("v1.0.0", 1)
+	f.add("sha-1234abc", 1)
+	f.add("v2.0.0", 2)
+	f.add("v3.0.0", 3)
+	return f
 }

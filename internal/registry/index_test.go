@@ -60,9 +60,28 @@ func TestConcurrentIndexWritesKeepNewerObservationsAndDeletions(t *testing.T) {
 	assert.Equal(t, map[string]tagRecord{tagKey("a"): fresh, tagKey("b"): fresh}, got.Tags)
 }
 
+func TestOverlappingSessionsPreservePendingAliasChecks(t *testing.T) {
+	f := newAliasFixture(t)
+	first, second := f.client(t), f.client(t)
+	f.finish(t, first, f.scan(t, first, false))
+	other := f.scan(t, second, false, "v3.0.0")
+
+	// The first operator previews a moved tag and leaves before checking
+	// its former alias. The second finishes an unrelated check afterwards.
+	f.add("v1.0.0", 2)
+	_, err := first.Resolve(t.Context(), f.repo, "v1.0.0")
+	require.NoError(t, err)
+	require.Equal(t, []string{"v3.0.0"}, f.finish(t, second, other))
+
+	next := f.client(t)
+	scan := f.scan(t, next, false)
+	require.True(t, scan.Pending["sha-1234abc"], "the former alias still needs a check")
+	f.finish(t, next, scan)
+	assert.NotContains(t, f.scan(t, f.client(t), false).Pending, "sha-1234abc")
+}
+
 func TestBusyIndexDoesNotBlockLiveReleaseCheck(t *testing.T) {
-	f := newTagFixture(t)
-	f.add("v1.0.0", 1)
+	f := newAliasFixture(t)
 	c := f.client(t)
 	f.finish(t, c, f.scan(t, c, false))
 	path := c.indexPath(f.repo)
@@ -86,6 +105,21 @@ func TestBusyIndexDoesNotBlockLiveReleaseCheck(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("live release check is waiting for an optional cache write")
 	}
+	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+
+	// The first relist fails. Keep the invalidations for the retry without
+	// showing any names from the previous listing.
+	f.pages, f.failPage = 0, 1
+	_, err = c.Tags(t.Context(), f.repo, false)
+	require.ErrorIs(t, err, ErrAccess)
+	assert.Empty(t, c.Snapshot(t.Context(), f.repo, "linux/amd64"))
+	f.failPage = 0
+	scan := f.scan(t, c, false)
+	assert.Equal(t, before.Tags[tagKey("v2.0.0")].Digest, scan.Images["v1.0.0"].Digest)
+	assert.ElementsMatch(t, []string{"v1.0.0", "sha-1234abc", "v2.0.0"}, f.finish(t, c, scan))
+	actual, err := c.Resolve(t.Context(), f.repo, "v1.0.0")
+	require.NoError(t, err)
+	assert.Equal(t, scan.Images["v1.0.0"].Digest, actual)
 }
 
 func TestInvalidTagIndexFallsBackToLiveLookups(t *testing.T) {
