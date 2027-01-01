@@ -91,19 +91,33 @@ To start again, pick a tag or use `a` then `v` to preview a saved release.
 ```text
  twice    cedar                    unix:///var/run/docker.sock    PRODUCTION
  ════════════════════════════════════════════════════════════════════════════
- Deployments                                                         2 of 2
+ ● Docker online · 6 running · 2 stopped       6 managed / 8 total containers
+ Docker disk  42% free (84.0 GiB) · 4 CPUs · 8.0 GiB RAM · 22 images
 
+ Deployments                                          2 of 2  ·  2 unmanaged
     APP        ENV        RUNNING    READY  HEALTH             CPU        MEM
-  › shop       PRODUCTION 1.37.0     3/3    ● running         3.2%  184.0 MiB
-    shop       staging    1.38.0     3/3    ● running         0.7%   16.4 MiB
+ ›▾ shop       PRODUCTION 1.37.0     3/3    ● running         3.2%  184.0 MiB
+    ├─ web #1             busybox:1.37.0    ● healthy         2.0%   96.0 MiB
+    ├─ worker #1          busybox:1.37.0    ● running         1.1%   64.0 MiB
+    └─ redis #1           redis:7-alpine    ● running         0.1%   24.0 MiB
+  ▸ shop       staging    1.38.0     3/3    ● running         0.7%   16.4 MiB
 
  shop/production  /  shop-production                    i inspect · g logs
- web #1 running   worker #1 running   redis #1 running
  CPU 3.2%  MEM 184.0 MiB  Uptime 2h 14m
  Last deploy (UTC) 2026-12-29 12:00
 
- ↑↓/jk move   / filter   enter open   a actions   R reload   ? help   q quit
+ ↑↓ move  Space collapse  +/- all  ↵ open  u unmanaged  / filter  ?  q quit
 ```
+
+Press **Space** to expand a deployment into its services and replicas.
+Use **+** to expand all deployments and **-** to collapse them. The cursor
+stays on the deployment. If the rows extend past the screen, use ←/→ to
+page through that deployment's services.
+
+The [host summary](docs/operations.md#deployment-list) shows Docker
+availability, managed and total containers, disk space and health warnings.
+Press **u** for a read-only list of unmanaged containers. Press `q` or Esc
+to return.
 
 The header tracks the selected environment. **Production** uses an amber
 badge, a warm selection bar and a double rule. Staging and other environments
@@ -133,7 +147,10 @@ again to return to deployment actions.
 
 | Key | Action |
 | --- | --- |
-| ↑ ↓ or `j` `k`, `/` | Navigate the focused list. Use `/` to filter deployments or tags |
+| ↑ ↓ or `j` `k`, `/` | Navigate the focused list. Use `/` to filter deployments or any tag, including aliases |
+| Space, `+`, `-` | Toggle the selected deployment, expand all or collapse all |
+| ← → | Page through nested services or choose a release alias |
+| `u` | Toggle the read-only list of unmanaged containers |
 | Enter | Open a deployment, select an action, or preview a tag |
 | Tab | Switch between Actions and Components on a deployment |
 | `a` | Full deployment menu, including saved releases and promotion |
@@ -145,10 +162,35 @@ again to return to deployment actions.
 | `?` | Show keyboard help |
 | Esc, `q` | Go back one level. Press `q` on the outer deployment list to quit. While editing a filter, `q` types a letter and Esc clears it. |
 
-In the release picker, **★** marks the tag running in the selected
-environment when its registry digest matches Docker. **›** follows your
-cursor. **Created (UTC)** shows the image creation time for the deployment
-platform. **…** means loading and **—** means the time is unavailable.
+### Selecting a release
+
+The newest images appear first by **Created (UTC)** for the deployment
+platform. After listing the tags, Twice shows cached rows and checks new,
+active and changed tags in the background. **…** means loading, and **—**
+means the creation time is unavailable. Undated images appear last.
+
+```text
+     TAG           ALIASES                 CREATED (UTC)      DETAILS
+ ›   v1.4.2        1.4, latest, main       2026-12-30 14:26   stable · staging
+   ★ v1.4.1        production              2026-12-24 09:12   stable · saved
+```
+
+Tags with the same registry digest share one row. The registry doesn't
+designate a primary tag, so Twice prefers a full version such as `v1.4.2`
+as the **Tag**. **★** marks the row containing the running tag when its
+digest matches Docker. **›** follows your cursor.
+
+Press ← or → to choose a tag in the row, or filter by its name with `/`.
+The footer shows which tag Enter will preview. Twice rechecks that exact
+tag before deploying by digest.
+
+Twice checks up to six tags at once, or three on Docker Hub. It prioritizes
+your selection and visible rows. If the registry asks Twice to slow down,
+the picker shows a countdown and resumes automatically with fewer lookups.
+The [local cache](docs/registry-cache.md) remembers tag digests and image
+creation dates across restarts. Older tags can be out of date between
+checks. Press `r` to recheck every tag. Deployment always checks the
+selected tag live. Your existing Docker login is enough, including for GHCR.
 
 ## Deployment log
 

@@ -90,7 +90,7 @@ func (m *Model) metricFor(i compose.Instance) (compose.Stat, bool) {
 func (m *Model) usageFor(items []compose.Instance) (string, string) {
 	var total, memory float64
 	cpuOK, memoryOK := true, true
-	units := map[string]float64{"B": 1.0 / 1048576, "KiB": 1.0 / 1024, "MiB": 1, "GiB": 1024, "TiB": 1048576}
+	units := map[string]float64{"B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40}
 	seen := false
 	for _, i := range items {
 		if i.Status != "running" {
@@ -112,7 +112,7 @@ func (m *Model) usageFor(items []compose.Instance) (string, string) {
 		number := strings.TrimRightFunc(raw, unicode.IsLetter)
 		amount, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
 		factor, ok := units[raw[len(number):]]
-		memoryOK = memoryOK && ok && err == nil
+		memoryOK = memoryOK && ok && err == nil && amount >= 0
 		memory += amount * factor
 	}
 	if !seen {
@@ -123,13 +123,21 @@ func (m *Model) usageFor(items []compose.Instance) (string, string) {
 		cpu = fmt.Sprintf("%.1f%%", total)
 	}
 	if memoryOK {
-		for _, unit := range []string{"MiB", "GiB", "TiB"} {
-			if memory < 1000 || unit == "TiB" {
-				mem = fmt.Sprintf("%.1f %s", memory, unit)
-				break
-			}
-			memory /= 1024
-		}
+		mem = sizeText(uint64(memory))
 	}
 	return cpu, mem
+}
+
+// Helpers
+
+// Leave space for a decimal and the unit in the nine-column MEM field.
+func sizeText(bytes uint64) string {
+	value := float64(bytes) / (1 << 20)
+	for _, unit := range []string{"MiB", "GiB", "TiB"} {
+		if value < 1000 || unit == "TiB" {
+			return fmt.Sprintf("%.1f %s", value, unit)
+		}
+		value /= 1024
+	}
+	return "—"
 }

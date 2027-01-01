@@ -17,7 +17,7 @@ import (
 )
 
 type countingRegistry struct {
-	registry.Registry
+	registry.Client
 	requests int
 }
 

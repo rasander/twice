@@ -18,10 +18,15 @@ Inspired by ONCE, a project by 37signals.
 https://github.com/basecamp/once
 
  ↑ ↓ or j k    Move the cursor
- ★             Running tag in the selected deployment
+ Space         Expand or collapse the selected deployment
+ + / -         Expand or collapse all deployments
+ ← →           Page through a long list of nested services
+ u             Unmanaged containers (read only)
+ ★             Running image in the selected deployment
  Enter         Open a deployment or select an action
  Tab           Switch between components and actions
  Release       Browse tags and preview a deploy
+ ← →           Choose a tag on a release with aliases
  /             Search this list
  a             Actions, restart and promotion
  l             Deployment log and command history
@@ -73,6 +78,9 @@ func (m *Model) render() string {
 	var body []string
 	var help string
 	s := m.status[m.selected]
+	if m.screen == unmanaged {
+		s = deployment.Status{}
+	}
 	theme := paletteFor(s.ID)
 	note := m.notice
 	switch {
@@ -86,9 +94,24 @@ func (m *Model) render() string {
 		switch m.screen {
 		case dashboard:
 			body = m.dashboardView(w)
-			help = "↑↓/jk move   / filter   enter open   a actions   R reload   ? help   q quit"
+			fold := "expand"
+			if m.openDeployments[m.selected] {
+				fold = "collapse"
+			}
+			help = "↑↓ move  Space " + fold + "  +/- all  ↵ open  u unmanaged  / filter  ?  q quit"
+			if w >= 100 {
+				help = "↑↓ move  Space " + fold + "  +/- all  enter open  u unmanaged  / filter  a actions  R reload  ?  q quit"
+			} else if w < 75 {
+				help = "Space toggle  +/- all  u other  ↵ open  ?  q"
+			}
 			if len(m.catalog.Deployments) == 0 {
-				help = "R reload YAML   q quit"
+				help = "u unmanaged   R reload YAML   q quit"
+			}
+		case unmanaged:
+			body, note = m.unmanagedView(w)
+			help = "↑↓ scroll   PgUp/PgDn page   r refresh   u/q/esc back"
+			if w < 54 {
+				help = "↑↓ scroll   r refresh   u/q back"
 			}
 		case overview:
 			body = m.overviewView(w, s)
@@ -105,6 +128,9 @@ func (m *Model) render() string {
 			}
 		case releases:
 			body = m.releaseView(w, s)
+			if note == "" {
+				note = m.releaseNote()
+			}
 			help = "↑↓ move  / filter  enter preview  r refresh  a actions  g logs  q/esc back"
 		case actions, componentActions, console, restart:
 			body = m.menuView(w)
@@ -166,11 +192,8 @@ func (m *Model) render() string {
 	if note == m.engine.Path {
 		status = muted.Render(clean(note))
 	}
-	if m.width < 76 && (m.screen == dashboard || m.screen == releases) && !m.editing {
+	if m.width < 76 && m.screen == releases && !m.editing {
 		help = "↑↓ move  ↵ open  a actions  / filter  q back"
-		if m.screen == dashboard {
-			help = "↑↓ move  ↵ open  a actions  / filter  q quit"
-		}
 	}
 	lines = append(lines, status, muted.Render(strings.Repeat("─", w)), theme.accent.Render(help))
 	for i, line := range lines {

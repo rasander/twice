@@ -51,6 +51,11 @@ func TestDeployAndPromote(t *testing.T) {
 	before := e.Read(ctx, prod)
 	require.NoError(t, before.Fresh())
 	require.Len(t, before.Instances, 3)
+	// Prime one date so the TUI's separate registry client exercises both
+	// digest checks against the cache and full metadata lookups.
+	cached, err := e.Registry.Describe(ctx, f.repo, "v1.9.0", before.Platform)
+	require.NoError(t, err)
+	require.False(t, cached.Created.IsZero())
 	f.compose(t, prod, "exec", "-T", "web", "sh", "-c", "echo uploads >/uploads/marker && echo reports >/reports/marker && echo generated >/generated/marker")
 	digestOne := f.deploy(t, prod, "v1.9.0")
 	first, err := e.Preview(ctx, deployment.Request{Action: deployment.Deploy, Deployment: stage, Tag: "v1.10.0"})
@@ -64,6 +69,18 @@ func TestDeployAndPromote(t *testing.T) {
 	staging := e.Read(ctx, stage)
 	require.True(t, staging.Verified)
 	require.Equal(t, "running", staging.Health)
+	host := e.ReadHost(ctx, catalog)
+	require.NotEmpty(t, host.ServerVersion)
+	require.False(t, host.InventoryError)
+	assert.Positive(t, host.Disk.Total)
+	assert.Equal(t, len(before.Instances)+len(staging.Instances), len(host.Containers)-len(host.Unmanaged))
+	foundRegistry := false
+	for _, container := range host.Unmanaged {
+		if container.Name == f.prefix {
+			foundRegistry = true
+		}
+	}
+	assert.True(t, foundRegistry, "the standalone test registry should appear outside the catalog")
 	require.Equal(t, "prepared", f.compose(t, stage, "exec", "-T", "web", "cat", "/tenant/marker"))
 	require.Equal(t, "fixture", f.compose(t, stage, "exec", "-T", "web", "cat", "/settings"))
 	require.NotEmpty(t, helperID(staging))
@@ -88,6 +105,8 @@ func TestDeployAndPromote(t *testing.T) {
 	require.NoError(t, err)
 	f.docker(t, "tag", f.repo+":v1.9.0", f.repo+":v1.10.0")
 	f.docker(t, "push", f.repo+":v1.10.0")
+	_, err = e.Preview(ctx, deployment.Request{Action: deployment.Deploy, Deployment: prod, Tag: "v1.10.0", ExpectedDigest: digestTwo})
+	require.ErrorContains(t, err, "tag moved")
 	require.Error(t, e.Execute(ctx, stale, f.progress(t)))
 	require.Equal(t, digestOne, e.Read(ctx, prod).Digest)
 	promotion, err := e.Preview(ctx, deployment.Request{Action: deployment.Promote, Deployment: prod})
@@ -96,6 +115,16 @@ func TestDeployAndPromote(t *testing.T) {
 	created, err := time.Parse(time.RFC3339Nano, f.docker(t, "image", "inspect", "--format", "{{.Created}}", f.repo+"@"+digestOne))
 	require.NoError(t, err)
 	promoteFromDashboard(t, e.Path, digestTwo, created)
+	// A new session should show all three tags and recheck just the
+	// running digest's two names. The historical tag needs no lookup.
+	reopened := &registry.Client{CacheDir: f.path("state/cache/registry")}
+	_, err = reopened.Tags(ctx, f.repo, false)
+	require.NoError(t, err)
+	scan := reopened.Snapshot(ctx, f.repo, before.Platform, "v1.9.0")
+	require.Len(t, scan.Images, 3)
+	assert.Equal(t, map[string]bool{"v1.9.0": true, "v1.10.0": true}, scan.Pending)
+	assert.Equal(t, digestOne, scan.Images["v1.10.0"].Digest)
+	assert.True(t, created.Equal(scan.Images["v1.9.0"].Created))
 	after := e.Read(ctx, prod)
 	require.True(t, after.Verified)
 	assert.Equal(t, digestTwo, after.Digest)
@@ -277,7 +306,7 @@ func newFixture(t *testing.T) *fixture {
 	docker, err := compose.Local(t.Context())
 	require.NoError(t, err)
 	f := &fixture{root: t.TempDir(), prefix: "twice-it-" + strings.ToLower(rand.Text()[:10])}
-	f.engine = deployment.Engine{Docker: docker, Registry: &registry.Client{}, Path: f.path("twice.yaml")}
+	f.engine = deployment.Engine{Docker: docker, Registry: &registry.Client{CacheDir: f.path("state/cache/registry")}, Path: f.path("twice.yaml")}
 	// A private loopback registry and isolated Docker config, never the operator's login.
 	pw := rand.Text()
 	cmd := exec.Command("htpasswd", "-Bni", "tester")
